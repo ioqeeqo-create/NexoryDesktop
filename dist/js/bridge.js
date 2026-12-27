@@ -1,12 +1,20 @@
 window.NexoryDesktop = (() => {
   const getTauri = () => window.__TAURI__ || null;
 
-  async function winAction(action) {
+  async function invoke(cmd, args = {}) {
     const t = getTauri();
     if (t?.core?.invoke) {
-      return t.core.invoke('win_action', { action });
+      return t.core.invoke(cmd, args);
     }
-    return false;
+    return null;
+  }
+
+  function listen(evName, cb) {
+    const t = getTauri();
+    if (t?.event?.listen) {
+      return t.event.listen(evName, (ev) => cb(ev.payload));
+    }
+    return Promise.resolve(() => {});
   }
 
   async function httpRequest(opts) {
@@ -22,7 +30,6 @@ window.NexoryDesktop = (() => {
         },
       });
     }
-    // Browser fallback
     const res = await fetch(opts.url, {
       method: opts.method || 'GET',
       headers: opts.headers || {},
@@ -34,12 +41,46 @@ window.NexoryDesktop = (() => {
     return { ok: res.ok, status: res.status, text, json, error: null };
   }
 
-  function onMediaKey(cb) {
-    const t = getTauri();
-    if (t?.event?.listen) {
-      t.event.listen('media-key', (ev) => cb(ev.payload));
-    }
-  }
+  return {
+    isNative: () => Boolean(getTauri()?.core?.invoke),
+    winAction: (action) => invoke('win_action', { action }),
+    setTrayBehavior: (minimizeToTray) => invoke('set_tray_behavior', { minimizeToTray: Boolean(minimizeToTray) }),
+    httpRequest,
 
-  return { winAction, httpRequest, onMediaKey };
+    // Local Audio Proxy
+    getProxyPort: () => invoke('get_proxy_port'),
+    registerStreamUrl: (id, url, headers = {}) => invoke('register_stream_url', { id, url, headers }),
+    getFileUrl: (path) => invoke('get_file_url', { path }),
+    getAssetUrl: (path) => invoke('get_asset_url', { path }),
+
+    // SQLite Database
+    dbSnapshot: () => invoke('db_snapshot'),
+    dbSetKv: (key, value) => invoke('db_set_kv', { key, value: typeof value === 'string' ? value : JSON.stringify(value) }),
+
+    // Local Music & Cache
+    pickAudioFiles: () => invoke('pick_audio_files'),
+    pickMusicFolder: () => invoke('pick_music_folder'),
+    pickCustomFile: (title, extensions) => invoke('pick_custom_file', { title, extensions }),
+    scanLocalPaths: (paths) => invoke('scan_local_paths', { paths }),
+    removeLocalFolder: (path) => invoke('remove_local_folder', { path }),
+    removeLocalTrack: (id) => invoke('remove_local_track', { id }),
+    cacheTrack: (req) => invoke('cache_track', { req }),
+    deleteCachedTrack: (trackKey) => invoke('delete_cached_track', { trackKey }),
+    getStorageStats: () => invoke('get_storage_stats'),
+    clearCache: () => invoke('clear_cache'),
+
+    // System Integrations
+    setAutostart: (enabled) => invoke('set_autostart', { enabled: Boolean(enabled) }),
+    getAutostart: () => invoke('get_autostart'),
+    setProxy: (proxyUrl) => invoke('set_proxy', { proxyUrl: String(proxyUrl || '') }),
+    testProxy: (proxyUrl) => invoke('test_proxy', { proxyUrl: String(proxyUrl || '') }),
+    discordUpdate: (req) => invoke('discord_update', { req }),
+    setGlobalHotkeys: (bindings) => invoke('set_global_hotkeys', { bindings }),
+    setOverlay: (cfg) => invoke('set_overlay', { cfg }),
+    overlayUpdate: (payload) => invoke('overlay_update', { payload }),
+
+    // Events
+    onMediaKey: (cb) => listen('media-key', cb),
+    onFilesDropped: (cb) => listen('files-dropped', cb),
+  };
 })();

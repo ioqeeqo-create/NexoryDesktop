@@ -1,20 +1,39 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio_proxy;
+mod db;
+mod local_music;
+mod system;
+
+use audio_proxy::AudioProxy;
+use db::{CachedTrack, Database, DbSnapshot, LocalTrack};
+use local_music::StorageStats;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
+use system::{DiscordState, OverlayConfig};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri::{DragDropEvent, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+struct HotkeyMap {
+    bindings: HashMap<u32, String>, // shortcut.id() -> action name
+}
 
 struct AppState {
     is_mini: Mutex<bool>,
+    minimize_to_tray: Mutex<bool>,
     saved_size: Mutex<Option<PhysicalSize<u32>>>,
     saved_pos: Mutex<Option<PhysicalPosition<i32>>>,
-    http: reqwest::Client,
+    http: Arc<RwLock<reqwest::Client>>,
+    db: Arc<Database>,
+    proxy: AudioProxy,
+    discord: DiscordState,
+    hotkeys: Mutex<HotkeyMap>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +71,7 @@ async fn http_request(
     state: tauri::State<'_, AppState>,
     opts: HttpRequestOpts,
 ) -> Result<HttpResponse, String> {
+    let client = state.http.read().map_err(|e| e.to_string())?.clone();
     let method = opts
         .method
         .to_uppercase()
@@ -68,8 +88,7 @@ async fn http_request(
         }
     }
 
-    let mut builder = state
-        .http
+    let mut builder = client
         .request(method, &opts.url)
         .headers(header_map)
         .timeout(Duration::from_millis(opts.timeout_ms.clamp(2000, 60000)));
@@ -121,7 +140,12 @@ fn win_action(
             }
         }
         "close" => {
-            let _ = window.hide();
+            let to_tray = *state.minimize_to_tray.lock().unwrap();
+            if to_tray {
+                let _ = window.hide();
+            } else {
+                app.exit(0);
+            }
         }
         "quit" => {
             app.exit(0);
@@ -141,17 +165,17 @@ fn win_action(
                 }
                 let _ = window.unmaximize();
                 let _ = window.set_min_size(Some(LogicalSize::new(340.0, 84.0)));
-                let _ = window.set_size(LogicalSize::new(376.0, 92.0));
+                let _ = window.set_size(LogicalSize::new(392.0, 96.0));
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_resizable(false);
             } else {
                 let _ = window.set_always_on_top(false);
                 let _ = window.set_resizable(true);
-                let _ = window.set_min_size(Some(LogicalSize::new(900.0, 600.0)));
+                let _ = window.set_min_size(Some(LogicalSize::new(820.0, 560.0)));
                 if let Some(sz) = *state.saved_size.lock().unwrap() {
                     let _ = window.set_size(sz);
                 } else {
-                    let _ = window.set_size(LogicalSize::new(1220.0, 800.0));
+                    let _ = window.set_size(LogicalSize::new(1240.0, 820.0));
                 }
                 if let Some(pos) = *state.saved_pos.lock().unwrap() {
                     let _ = window.set_position(pos);
@@ -164,22 +188,404 @@ fn win_action(
     *state.is_mini.lock().unwrap()
 }
 
-fn main() {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Nexory/1.0")
-        .build()
-        .expect("Failed to build reqwest client");
+#[tauri::command]
+fn set_tray_behavior(state: tauri::State<'_, AppState>, minimize_to_tray: bool) {
+    *state.minimize_to_tray.lock().unwrap() = minimize_to_tray;
+}
 
+// ===== AUDIO PROXY COMMANDS =====
+#[tauri::command]
+fn get_proxy_port(state: tauri::State<'_, AppState>) -> u16 {
+    state.proxy.port
+}
+
+#[tauri::command]
+fn register_stream_url(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+) -> String {
+    state
+        .proxy
+        .register_stream(id, url, headers.unwrap_or_default())
+}
+
+#[tauri::command]
+fn get_file_url(state: tauri::State<'_, AppState>, path: String) -> String {
+    state.proxy.file_url(&path)
+}
+
+#[tauri::command]
+fn get_asset_url(state: tauri::State<'_, AppState>, path: String) -> String {
+    state.proxy.asset_url(&path)
+}
+
+// ===== SQLITE DB COMMANDS =====
+#[tauri::command]
+fn db_snapshot(state: tauri::State<'_, AppState>) -> Result<DbSnapshot, String> {
+    state.db.snapshot()
+}
+
+#[tauri::command]
+fn db_set_kv(state: tauri::State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    state.db.set_kv(&key, &value)
+}
+
+// ===== LOCAL AUDIO & CACHE COMMANDS =====
+#[tauri::command]
+async fn pick_audio_files(state: tauri::State<'_, AppState>) -> Result<Vec<LocalTrack>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("Выбрать аудиофайлы")
+            .add_filter("Аудио", &["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus"])
+            .pick_files();
+        let Some(files) = picked else {
+            return Ok(Vec::new());
+        };
+        let paths: Vec<String> = files
+            .into_iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        local_music::scan_paths(&db, paths)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pick_music_folder(state: tauri::State<'_, AppState>) -> Result<Vec<LocalTrack>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("Выбрать папку с музыкой")
+            .pick_folder();
+        let Some(dir) = picked else {
+            return Ok(Vec::new());
+        };
+        local_music::scan_paths(&db, vec![dir.to_string_lossy().to_string()])
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn pick_custom_file(title: String, extensions: Vec<String>) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let ext_refs: Vec<&str> = extensions.iter().map(|s| s.as_str()).collect();
+        let picked = rfd::FileDialog::new()
+            .set_title(&title)
+            .add_filter(&title, &ext_refs)
+            .pick_file();
+        Ok(picked.map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn scan_local_paths(
+    state: tauri::State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<Vec<LocalTrack>, String> {
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || local_music::scan_paths(&db, paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn remove_local_folder(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
+    state.db.remove_local_folder(&path)
+}
+
+#[tauri::command]
+fn remove_local_track(state: tauri::State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.remove_local_track(&id)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheTrackReq {
+    track_key: String,
+    url: String,
+    title: String,
+    artist: String,
+    #[serde(default)]
+    album: String,
+    cover: Option<String>,
+    #[serde(default)]
+    duration_ms: u64,
+    #[serde(default)]
+    source: String,
+}
+
+#[tauri::command]
+async fn cache_track(
+    state: tauri::State<'_, AppState>,
+    req: CacheTrackReq,
+) -> Result<CachedTrack, String> {
+    let client = state.http.read().map_err(|e| e.to_string())?.clone();
+    local_music::download_to_cache(
+        &state.db,
+        &client,
+        req.track_key,
+        req.url,
+        req.title,
+        req.artist,
+        req.album,
+        req.cover,
+        req.duration_ms,
+        req.source,
+    )
+    .await
+}
+
+#[tauri::command]
+fn delete_cached_track(state: tauri::State<'_, AppState>, track_key: String) -> Result<(), String> {
+    state.db.delete_cached_track(&track_key)
+}
+
+#[tauri::command]
+fn get_storage_stats(state: tauri::State<'_, AppState>) -> Result<StorageStats, String> {
+    local_music::get_storage_stats(&state.db)
+}
+
+#[tauri::command]
+fn clear_cache(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    local_music::clear_cache(&state.db)
+}
+
+// ===== SYSTEM INTEGRATIONS =====
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<bool, String> {
+    system::set_autostart(enabled)
+}
+
+#[tauri::command]
+fn get_autostart() -> bool {
+    system::get_autostart()
+}
+
+#[tauri::command]
+fn set_proxy(state: tauri::State<'_, AppState>, proxy_url: String) -> Result<bool, String> {
+    let new_client = system::build_http_client(Some(&proxy_url))?;
+    let mut guard = state.http.write().map_err(|e| e.to_string())?;
+    *guard = new_client;
+    let _ = state.db.set_kv("proxyUrl", &proxy_url);
+    Ok(true)
+}
+
+#[tauri::command]
+async fn test_proxy(proxy_url: String) -> Result<String, String> {
+    let client = system::build_http_client(Some(&proxy_url))?;
+    let r = client
+        .get("https://api.ipify.org?format=json")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка соединения: {e}"))?;
+    let txt = r.text().await.unwrap_or_default();
+    Ok(txt)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DiscordUpdateReq {
+    enabled: bool,
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    cover_url: Option<String>,
+    #[serde(default)]
+    playing: bool,
+    #[serde(default)]
+    elapsed_sec: f64,
+    #[serde(default)]
+    duration_sec: f64,
+}
+
+#[tauri::command]
+fn discord_update(state: tauri::State<'_, AppState>, req: DiscordUpdateReq) -> Result<String, String> {
+    state.discord.update(
+        req.enabled,
+        &req.client_id,
+        &req.title,
+        &req.artist,
+        req.cover_url.as_deref(),
+        req.playing,
+        req.elapsed_sec,
+        req.duration_sec,
+    )
+}
+
+fn parse_shortcut_str(raw: &str) -> Option<Shortcut> {
+    let parts: Vec<String> = raw
+        .split('+')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut mods = Modifiers::empty();
+    let mut code: Option<Code> = None;
+    for p in parts {
+        match p.as_str() {
+            "ctrl" | "control" => mods |= Modifiers::CONTROL,
+            "alt" => mods |= Modifiers::ALT,
+            "shift" => mods |= Modifiers::SHIFT,
+            "super" | "meta" | "win" => mods |= Modifiers::SUPER,
+            "mediaplaypause" => code = Some(Code::MediaPlayPause),
+            "mediatracknext" => code = Some(Code::MediaTrackNext),
+            "mediatrackprevious" => code = Some(Code::MediaTrackPrevious),
+            "space" => code = Some(Code::Space),
+            "arrowleft" | "left" => code = Some(Code::ArrowLeft),
+            "arrowright" | "right" => code = Some(Code::ArrowRight),
+            "arrowup" | "up" => code = Some(Code::ArrowUp),
+            "arrowdown" | "down" => code = Some(Code::ArrowDown),
+            s if s.len() == 1 => {
+                let ch = s.chars().next().unwrap();
+                code = match ch {
+                    'a' => Some(Code::KeyA),
+                    'b' => Some(Code::KeyB),
+                    'c' => Some(Code::KeyC),
+                    'd' => Some(Code::KeyD),
+                    'e' => Some(Code::KeyE),
+                    'f' => Some(Code::KeyF),
+                    'g' => Some(Code::KeyG),
+                    'h' => Some(Code::KeyH),
+                    'i' => Some(Code::KeyI),
+                    'j' => Some(Code::KeyJ),
+                    'k' => Some(Code::KeyK),
+                    'l' => Some(Code::KeyL),
+                    'm' => Some(Code::KeyM),
+                    'n' => Some(Code::KeyN),
+                    'o' => Some(Code::KeyO),
+                    'p' => Some(Code::KeyP),
+                    'q' => Some(Code::KeyQ),
+                    'r' => Some(Code::KeyR),
+                    's' => Some(Code::KeyS),
+                    't' => Some(Code::KeyT),
+                    'u' => Some(Code::KeyU),
+                    'v' => Some(Code::KeyV),
+                    'w' => Some(Code::KeyW),
+                    'x' => Some(Code::KeyX),
+                    'y' => Some(Code::KeyY),
+                    'z' => Some(Code::KeyZ),
+                    '0' => Some(Code::Digit0),
+                    '1' => Some(Code::Digit1),
+                    '2' => Some(Code::Digit2),
+                    '3' => Some(Code::Digit3),
+                    '4' => Some(Code::Digit4),
+                    '5' => Some(Code::Digit5),
+                    '6' => Some(Code::Digit6),
+                    '7' => Some(Code::Digit7),
+                    '8' => Some(Code::Digit8),
+                    '9' => Some(Code::Digit9),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
+    let c = code?;
+    Some(Shortcut::new(if mods.is_empty() { None } else { Some(mods) }, c))
+}
+
+#[tauri::command]
+fn set_global_hotkeys(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    bindings: HashMap<String, String>, // action ("toggle","next","prev") -> shortcut string
+) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let mut map = state.hotkeys.lock().map_err(|e| e.to_string())?;
+    map.bindings.clear();
+
+    // Always keep hardware media keys working
+    for (act, sc) in [
+        ("toggle", Shortcut::new(None, Code::MediaPlayPause)),
+        ("next", Shortcut::new(None, Code::MediaTrackNext)),
+        ("prev", Shortcut::new(None, Code::MediaTrackPrevious)),
+    ] {
+        if gs.register(sc).is_ok() {
+            map.bindings.insert(sc.id(), act.to_string());
+        }
+    }
+
+    for (act, combo) in bindings {
+        if let Some(sc) = parse_shortcut_str(&combo) {
+            if gs.register(sc).is_ok() {
+                map.bindings.insert(sc.id(), act);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_overlay(app: tauri::AppHandle, cfg: OverlayConfig) -> Result<(), String> {
+    system::apply_overlay(&app, &cfg)
+}
+
+#[tauri::command]
+fn overlay_update(app: tauri::AppHandle, payload: serde_json::Value) {
+    let _ = app.emit_to("overlay", "overlay-data", payload);
+}
+
+fn app_data_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        return PathBuf::from(appdata).join("Nexory");
+    }
+    PathBuf::from(".").join("NexoryData")
+}
+
+fn main() {
+    let data_dir = app_data_dir();
+    let db = Arc::new(Database::open(data_dir).expect("Failed to open Nexory SQLite DB"));
+
+    let saved_proxy = db.get_kv("proxyUrl").ok().flatten();
+    let http_client = system::build_http_client(saved_proxy.as_deref())
+        .or_else(|_| system::build_http_client(None))
+        .expect("Failed to build reqwest client");
+    let http = Arc::new(RwLock::new(http_client));
+
+    let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let proxy = rt
+        .block_on(AudioProxy::start(http.clone()))
+        .expect("Failed to start local audio proxy");
+    // Keep runtime alive in background thread so TcpListener keeps serving
+    std::thread::spawn(move || {
+        rt.block_on(std::future::pending::<()>());
+    });
+
+    let mut initial_hotkeys = HashMap::new();
     let sc_play = Shortcut::new(None, Code::MediaPlayPause);
     let sc_next = Shortcut::new(None, Code::MediaTrackNext);
     let sc_prev = Shortcut::new(None, Code::MediaTrackPrevious);
+    initial_hotkeys.insert(sc_play.id(), "toggle".to_string());
+    initial_hotkeys.insert(sc_next.id(), "next".to_string());
+    initial_hotkeys.insert(sc_prev.id(), "prev".to_string());
 
     tauri::Builder::default()
         .manage(AppState {
             is_mini: Mutex::new(false),
+            minimize_to_tray: Mutex::new(true),
             saved_size: Mutex::new(None),
             saved_pos: Mutex::new(None),
-            http: client,
+            http,
+            db,
+            proxy,
+            discord: DiscordState::new(),
+            hotkeys: Mutex::new(HotkeyMap {
+                bindings: initial_hotkeys,
+            }),
         })
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -187,19 +593,25 @@ fn main() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    let key = if shortcut == &sc_play {
-                        "toggle"
-                    } else if shortcut == &sc_next {
-                        "next"
-                    } else if shortcut == &sc_prev {
-                        "prev"
-                    } else {
-                        return;
-                    };
-                    let _ = app.emit("media-key", key);
+                    if let Some(st) = app.try_state::<AppState>() {
+                        if let Ok(hk) = st.hotkeys.lock() {
+                            if let Some(act) = hk.bindings.get(&shortcut.id()) {
+                                let _ = app.emit("media-key", act.clone());
+                            }
+                        }
+                    }
                 })
                 .build(),
         )
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let list: Vec<String> = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                let _ = window.emit("files-dropped", list);
+            }
+        })
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "Открыть Nexory", true, None::<&str>)?;
             let play_i = MenuItem::with_id(app, "toggle", "Плей / Пауза", true, None::<&str>)?;
@@ -255,7 +667,35 @@ fn main() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![http_request, win_action])
+        .invoke_handler(tauri::generate_handler![
+            http_request,
+            win_action,
+            set_tray_behavior,
+            get_proxy_port,
+            register_stream_url,
+            get_file_url,
+            get_asset_url,
+            db_snapshot,
+            db_set_kv,
+            pick_audio_files,
+            pick_music_folder,
+            pick_custom_file,
+            scan_local_paths,
+            remove_local_folder,
+            remove_local_track,
+            cache_track,
+            delete_cached_track,
+            get_storage_stats,
+            clear_cache,
+            set_autostart,
+            get_autostart,
+            set_proxy,
+            test_proxy,
+            discord_update,
+            set_global_hotkeys,
+            set_overlay,
+            overlay_update
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Nexory");
 }

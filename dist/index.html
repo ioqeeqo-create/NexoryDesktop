@@ -1,63 +1,93 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-tabs-pos="left" data-tabs-style="compact" data-win-buttons="auto" data-mini-style="capsule" data-show-platforms="true">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Nexory</title>
   <link rel="stylesheet" href="css/app.css" />
+  <style id="custom-font-slot"></style>
+  <style id="custom-css-slot"></style>
 </head>
 <body>
+  <!-- Dual Crossfade Audio Decks (CORS-safe via local 127.0.0.1 Rust AudioProxy) -->
   <audio id="audio" crossorigin="anonymous"></audio>
+  <audio id="audio-b" crossorigin="anonymous"></audio>
 
-  <!-- Frameless Window Drag Strip & Floating Dotify Pill Controls -->
+  <!-- Custom Wallpaper Layer -->
+  <div class="wallpaper-layer" id="wallpaper-layer"></div>
+
+  <!-- Frameless Window Drag Strip & 1:1 Borderless Dotify Window Controls -->
   <div class="win-drag-strip" id="win-drag-strip" data-tauri-drag-region></div>
-  <div class="win-controls-pill">
+  <div class="win-controls" id="win-controls">
     <button class="win-btn" id="btn-win-min" title="Свернуть">
       <svg viewBox="0 0 16 16"><line x1="3" y1="8.5" x2="13" y2="8.5" /></svg>
     </button>
     <button class="win-btn" id="btn-win-max" title="Развернуть">
-      <svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.6" /></svg>
+      <svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.4" /></svg>
     </button>
-    <button class="win-btn close" id="btn-win-close" title="Скрыть в трей">
+    <button class="win-btn close" id="btn-win-close" title="Закрыть / В трей">
       <svg viewBox="0 0 16 16"><line x1="4" y1="4" x2="12" y2="12" /><line x1="12" y1="4" x2="4" y2="12" /></svg>
     </button>
   </div>
 
+  <!-- 1:1 Floating Top Search Bar ("Что включить?") -->
+  <div class="top-search-backdrop" id="top-search-backdrop"></div>
+  <div class="top-search-panel" id="top-search-panel">
+    <div class="top-search-bar">
+      <span class="ico ico-sm ico-search" style="color:var(--text-tertiary)"></span>
+      <input id="top-search-input" type="text" placeholder="Что включить?" autocomplete="off" />
+      <div class="top-search-sources" id="top-search-sources">
+        <button class="src-icon-btn active" data-src="yandex" title="Яндекс Музыка"><img src="assets/images/source-yandex-music.png" alt="YM" /></button>
+        <button class="src-icon-btn" data-src="vk" title="VK Музыка"><img src="assets/images/source-vk.png" alt="VK" /></button>
+        <button class="src-icon-btn" data-src="soundcloud" title="SoundCloud"><img src="assets/images/source-soundcloud.png" alt="SC" /></button>
+        <button class="src-icon-btn" data-src="local" title="Локальные файлы"><span class="ico ico-xs ico-download"></span></button>
+      </div>
+      <button class="icon-action hidden" id="btn-top-search-clear" title="Очистить">✕</button>
+    </div>
+    <div class="top-search-results hidden" id="top-search-results"></div>
+  </div>
+
   <!-- Main Shell -->
   <div class="app-shell">
-    <!-- Slim 60px Left Icon Rail -->
+    <!-- 1:1 Dotify Left Icon Rail (4 positions & 4 styles) -->
     <aside class="icon-rail" id="icon-rail">
       <div class="rail-top">
         <button class="rail-logo" id="rail-logo-btn" title="Nexory">
           <img src="assets/images/nexory-icon.png" alt="Nexory" />
+          <span class="rail-logo-text">Nexory</span>
         </button>
         <button class="rail-btn active" data-view="home" title="Главная">
           <span class="ico ico-home-bold" id="rail-home-ico"></span>
+          <span class="rail-label">Главная</span>
         </button>
       </div>
 
       <div class="rail-mid">
-        <button class="rail-btn" id="rail-wave-btn" title="Настройка Моей волны">
-          <svg viewBox="0 0 24 24"><path d="M5 12h2.5l2-6 3.5 12 2.5-6H19" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <button class="rail-btn" data-view="player" title="Плеер и Очередь">
+          <span class="ico ico-play" style="width:17px;height:17px"></span>
+          <span class="rail-label">Плеер</span>
         </button>
-        <button class="rail-btn" data-view="search" title="Поиск (Ctrl+K)">
+        <button class="rail-btn" id="rail-search-btn" title="Поиск (Ctrl+K)">
           <span class="ico ico-search"></span>
+          <span class="rail-label">Поиск</span>
         </button>
         <button class="rail-btn" data-view="library" title="Медиатека">
-          <span class="ico ico-library"></span>
+          <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke-linejoin="round"/></svg>
+          <span class="rail-label">Медиатека</span>
         </button>
       </div>
 
       <div class="rail-bottom">
-        <button class="rail-btn" data-view="settings" title="Настройки">
+        <button class="rail-btn" id="rail-settings-btn" title="Настройки">
           <span class="ico ico-settings"></span>
+          <span class="rail-label">Настройки</span>
         </button>
       </div>
     </aside>
 
-    <!-- Scrollable Main Viewport -->
+    <!-- Main Viewport -->
     <main class="main-stage" id="main-stage">
-      <!-- ===== VIEW: HOME ===== -->
+      <!-- ===== VIEW 1: HOME ===== -->
       <section class="view active" id="view-home">
         <div class="home-hero-wrap">
           <canvas id="wave-glow-canvas"></canvas>
@@ -74,12 +104,11 @@
               </button>
             </div>
           </div>
-          <div class="hero-wave-box" id="hero-wave-box" title="Нажми, чтобы запустить или поставить на паузу Мою волну">
+          <div class="hero-wave-box" id="hero-wave-box" title="Запустить или поставить на паузу Мою волну">
             <canvas id="wave-canvas"></canvas>
           </div>
         </div>
 
-        <!-- Недавнее (4-col compact Dotify grid) -->
         <div class="home-section" id="sec-recent">
           <div class="section-head">
             <button class="section-title-btn" id="btn-open-recent">
@@ -89,17 +118,11 @@
           <div class="recent-grid" id="home-recent-grid"></div>
         </div>
 
-        <!-- Релизы / Для вас -->
         <div class="home-section" id="sec-releases">
-          <div class="section-head">
-            <div class="section-title-btn">
-              <span>Для вас</span>
-            </div>
-          </div>
+          <div class="section-head"><div class="section-title-btn"><span>Для вас</span></div></div>
           <div class="cover-row" id="home-releases-row"></div>
         </div>
 
-        <!-- Похоже на ... -->
         <div class="home-section" id="sec-similar">
           <div class="section-head">
             <div class="section-title-btn">
@@ -111,305 +134,186 @@
         </div>
       </section>
 
-      <!-- ===== VIEW: SEARCH ===== -->
-      <section class="view" id="view-search">
-        <div class="page-header">
-          <h2 class="page-title">Поиск</h2>
-        </div>
-        <div class="search-bar-wrap">
-          <span class="ico ico-sm ico-search" style="color:var(--text-tertiary)"></span>
-          <input id="search-input" type="text" placeholder="Трек, исполнитель или альбом..." autocomplete="off" />
-          <button class="icon-action hidden" id="btn-search-clear" title="Очистить">✕</button>
-        </div>
-
-        <div class="source-pills" id="search-source-pills">
-          <button class="pill-tab active" data-src="yandex">
-            <img src="assets/images/source-yandex-music.png" alt="" />Яндекс Музыка
-          </button>
-          <button class="pill-tab" data-src="vk">
-            <img src="assets/images/source-vk.png" alt="" />VK Музыка
-          </button>
-          <button class="pill-tab" data-src="soundcloud">
-            <img src="assets/images/source-soundcloud.png" alt="" />SoundCloud
-          </button>
-        </div>
-
-        <div id="search-history-wrap" class="hidden">
-          <div class="section-head" style="margin-bottom:10px">
-            <span style="font-size:13px;font-weight:600;color:var(--text-secondary)">Недавние запросы</span>
-            <button id="btn-clear-history" style="font-size:12px;color:var(--text-tertiary)">Очистить</button>
+      <!-- ===== VIEW 2: 1:1 MAIN PLAYER & DRAGGABLE QUEUE (▶) ===== -->
+      <section class="view" id="view-player">
+        <div class="np-top-grid">
+          <div class="np-cover-box" id="np-cover-box" title="Открыть полноэкранный плеер (F)">
+            <img id="np-cover-img" src="assets/images/nexory-icon.png" alt="" />
+            <button class="cover-corner-btn left" id="np-btn-add" title="В плейлист">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+            </button>
+            <button class="cover-corner-btn right" id="np-btn-like" title="Нравится">
+              <span class="ico ico-sm ico-heart" id="np-like-ico"></span>
+            </button>
           </div>
-          <div class="history-chips" id="search-history-chips"></div>
+
+          <div class="np-right-col">
+            <div class="np-context-chip" id="np-context-chip">Очередь воспроизведения</div>
+
+            <div class="np-meta">
+              <div class="np-title" id="np-title">Ничего не играет</div>
+              <div class="np-artist">
+                <img id="np-artist-avatar" src="assets/images/nexory-icon.png" alt="" />
+                <span id="np-artist">Выбери трек, локальный файл или Мою волну</span>
+              </div>
+            </div>
+
+            <div class="np-seek-wrap">
+              <div class="np-seek-canvas-box" id="np-seek-wrap">
+                <canvas id="np-seek-canvas"></canvas>
+              </div>
+              <div class="np-times">
+                <span id="np-cur-time">0:00</span>
+                <span id="np-dur-time">0:00</span>
+              </div>
+            </div>
+
+            <div class="np-controls-plate">
+              <button class="ctrl-btn" id="np-btn-repeat" title="Повтор"><span class="ico ico-sm ico-repeat"></span></button>
+              <button class="ctrl-btn" id="np-btn-prev" title="Предыдущий"><span class="ico ico-sm ico-prev"></span></button>
+              <button class="ctrl-btn play-main" id="np-btn-play" title="Плей / Пауза"><span class="ico ico-play" id="np-play-ico"></span></button>
+              <button class="ctrl-btn" id="np-btn-next" title="Следующий"><span class="ico ico-sm ico-next"></span></button>
+              <button class="ctrl-btn" id="np-btn-shuffle" title="Вперемешку"><span class="ico ico-sm ico-shuffle"></span></button>
+            </div>
+
+            <div class="np-vol-bar">
+              <button class="icon-action" id="np-btn-mute" title="Звук">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7" stroke-linecap="round"/></svg>
+              </button>
+              <input class="vol-slider" id="np-vol-slider" type="range" min="0" max="1" step="0.01" value="0.9" />
+              <button class="icon-action" id="np-btn-fx" title="AudioFX и Эквалайзер"><span class="ico ico-sm ico-tuning"></span></button>
+              <button class="icon-action" id="np-btn-lyrics" title="Караоке" style="font-weight:700;font-size:13px">T</button>
+              <button class="icon-action" id="np-btn-mini" title="Компактный мини-плеер">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
+              </button>
+              <button class="icon-action" id="np-btn-menu" title="Меню трека">⋮</button>
+            </div>
+          </div>
         </div>
 
-        <div id="search-status" class="hidden" style="font-size:13px;color:var(--text-tertiary);margin-bottom:12px"></div>
-        <div class="track-list" id="search-results"></div>
-        <div class="empty-state hidden" id="search-empty">
+        <div class="np-queue-head">
+          <div style="font-size:14px;font-weight:600;color:var(--text-secondary)">
+            Очередь · <span id="np-queue-count">0</span> треков
+            <span style="font-size:11.5px;color:var(--text-tertiary);font-weight:400;margin-left:8px">(перетаскивай треки для смены порядка)</span>
+          </div>
+          <button class="btn-secondary" id="btn-queue-clear" style="height:28px;font-size:12px;padding:0 10px">Очистить</button>
+        </div>
+        <div class="track-list" id="np-queue-list"></div>
+      </section>
+
+      <!-- ===== VIEW 3: WINDOW SEARCH MODE (optional mode="window") ===== -->
+      <section class="view" id="view-search">
+        <h2 style="font-size:24px;font-weight:700;margin:0 0 14px">Поиск</h2>
+        <div class="window-search-bar">
+          <span class="ico ico-sm ico-search" style="color:var(--text-tertiary)"></span>
+          <input id="win-search-input" type="text" placeholder="Что включить?" autocomplete="off" />
+        </div>
+        <div class="seg-grid" id="win-search-sources" style="margin-bottom:16px">
+          <button class="pill-tab active" data-src="yandex">Яндекс Музыка</button>
+          <button class="pill-tab" data-src="vk">VK Музыка</button>
+          <button class="pill-tab" data-src="soundcloud">SoundCloud</button>
+          <button class="pill-tab" data-src="local">Локальные</button>
+        </div>
+        <div id="win-search-results"></div>
+        <div class="empty-state hidden" id="win-search-empty">
           <div class="lottie-duck" id="duck-search"></div>
-          <div class="empty-title" id="search-empty-title">Найди любимую музыку</div>
-          <div class="empty-sub">Ищи одновременно по Яндекс Музыке, VK и SoundCloud</div>
+          <div class="empty-title">Найди любимую музыку</div>
+          <div class="empty-sub">Яндекс Музыка, VK, SoundCloud и твои локальные файлы</div>
         </div>
       </section>
 
-      <!-- ===== VIEW: LIBRARY ===== -->
+      <!-- ===== VIEW 4: 1:1 UNIFIED LIBRARY (SCREENSHOT 4) ===== -->
       <section class="view" id="view-library">
         <div id="lib-root-pane">
-          <div class="page-header">
-            <h2 class="page-title">Медиатека</h2>
-            <button class="btn-primary-pill" id="btn-new-playlist">+ Новый плейлист</button>
-          </div>
-
-          <div class="lib-toolbar">
-            <div class="lib-tabs" id="lib-tabs">
-              <button class="pill-tab active" data-ltab="all">Все</button>
-              <button class="pill-tab" data-ltab="likes">Любимые</button>
-              <button class="pill-tab" data-ltab="playlists">Плейлисты</button>
-              <button class="pill-tab" data-ltab="import">Импорт</button>
+          <div class="lib-top-bar">
+            <div class="lib-inline-tabs" id="lib-inline-tabs">
+              <button class="lib-inline-tab active" data-ltab="all">Все</button>
+              <button class="lib-inline-tab" data-ltab="playlists">Плейлисты</button>
+              <button class="lib-inline-tab" data-ltab="albums">Альбомы</button>
+              <button class="lib-inline-tab" data-ltab="artists">Исполнители</button>
             </div>
-            <div class="lib-controls" id="lib-sort-wrap">
-              <button class="pill-tab" id="btn-lib-sort">Сортировка: Новые</button>
-            </div>
-          </div>
-
-          <div class="playlist-grid" id="lib-playlists-grid"></div>
-          <div class="track-list hidden" id="lib-likes-list"></div>
-
-          <!-- Import Tab with Orbit -->
-          <div class="import-stage hidden" id="lib-import-stage">
-            <div class="orbit-box">
-              <div class="orbit-ring">
-                <div class="orbit-node n1"><img src="assets/images/source-yandex-music.png" alt="YM" /></div>
-                <div class="orbit-node n2"><img src="assets/images/source-vk.png" alt="VK" /></div>
-                <div class="orbit-node n3"><img src="assets/images/source-soundcloud.png" alt="SC" /></div>
-              </div>
-              <img class="orbit-figure" src="assets/dotify/figure.png" alt="" />
-            </div>
-            <h3 style="margin:0 0 6px;font-size:18px;font-weight:700">Импорт плейлиста или альбома</h3>
-            <p style="margin:0 0 18px;font-size:13px;color:var(--text-tertiary)">
-              Вставь короткую или полную ссылку Яндекс Музыки / VK Музыки
-            </p>
-            <div class="field-row" style="margin-bottom:12px">
-              <input id="import-url-input" class="text-input" type="text" placeholder="https://music.yandex.ru/playlists/... или vk.com/music/playlist/..." />
-              <button class="btn-primary-pill" id="btn-import-run">Импорт</button>
-            </div>
-            <div id="import-status" style="font-size:12.5px;color:var(--text-secondary);min-height:18px"></div>
-            <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border-subtle);display:flex;justify-content:center;gap:10px">
-              <button class="btn-secondary" id="btn-export-json">Экспорт JSON</button>
-              <button class="btn-secondary" id="btn-import-json">Импорт JSON</button>
-              <input id="file-import-json" type="file" accept=".json" class="hidden" />
+            <div class="lib-inline-tools">
+              <button class="icon-action" id="btn-lib-add-pl" title="Создать плейлист">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+              </button>
+              <button class="icon-action" id="btn-lib-add-local" title="Добавить локальные аудиофайлы / папку">
+                <span class="ico ico-sm ico-download"></span>
+              </button>
+              <button class="icon-action" id="btn-lib-import-modal" title="Импорт по ссылке или JSON">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              </button>
+              <button class="icon-action" id="btn-lib-filter-toggle" title="Поиск и фильтр по медиатеке">
+                <span class="ico ico-sm ico-search"></span>
+              </button>
+              <button class="icon-action" id="btn-lib-sort" title="Сортировка">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M6 12h12M10 18h4" stroke-linecap="round"/></svg>
+              </button>
             </div>
           </div>
 
+          <div class="lib-filter-bar hidden" id="lib-filter-bar">
+            <input class="lib-search-input" id="lib-search-input" type="text" placeholder="Фильтр по названию или артисту..." />
+            <button class="pill-tab active" data-lsrc="all">Все</button>
+            <button class="pill-tab" data-lsrc="local">Локальные</button>
+            <button class="pill-tab" data-lsrc="yandex">Яндекс</button>
+            <button class="pill-tab" data-lsrc="vk">VK</button>
+            <button class="pill-tab" data-lsrc="soundcloud">SC</button>
+          </div>
+
+          <div class="lib-grid" id="lib-grid"></div>
           <div class="empty-state hidden" id="lib-empty">
             <div class="lottie-duck" id="duck-lib"></div>
-            <div class="empty-title">Пока пусто</div>
-            <div class="empty-sub">Добавь треки в любимые, создай плейлист или импортируй по ссылке</div>
+            <div class="empty-title" id="lib-empty-title">Пока пусто</div>
+            <div class="empty-sub">Добавь локальные треки, лайки или импортируй плейлист</div>
           </div>
         </div>
 
-        <!-- Playlist Detail Sub-View -->
+        <!-- Unified Detail Pane (Favorites / Offline & Local / Playlist / Album / Artist) -->
         <div id="lib-detail-pane" class="hidden">
           <div style="margin-bottom:14px">
-            <button class="btn-secondary" id="btn-pl-back" style="height:34px;padding:0 12px">‹ Назад в медиатеку</button>
+            <button class="btn-secondary" id="btn-detail-back" style="height:32px;padding:0 12px">‹ Назад в медиатеку</button>
           </div>
-          <div class="pl-detail-head">
-            <div class="pl-detail-cover" id="pl-detail-cover"></div>
-            <div class="pl-detail-info">
-              <div style="font-size:12px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.06em">Плейлист</div>
-              <h2 id="pl-detail-name">Плейлист</h2>
-              <div id="pl-detail-count" style="font-size:13px;color:var(--text-secondary)">0 треков</div>
-              <div class="pl-detail-actions">
-                <button class="btn-primary-pill" id="btn-pl-play-all"><span class="ico ico-sm ico-play"></span>Слушать</button>
-                <button class="btn-secondary" id="btn-pl-shuffle"><span class="ico ico-sm ico-shuffle"></span>Вперемешку</button>
-                <button class="btn-secondary" id="btn-pl-rename">Переименовать</button>
-                <button class="btn-secondary btn-danger" id="btn-pl-delete">Удалить</button>
-              </div>
+          <div class="detail-head">
+            <div class="detail-cover" id="detail-cover"></div>
+            <div class="detail-info">
+              <div id="detail-type" style="font-size:11.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.06em">Плейлист</div>
+              <h2 id="detail-name">Название</h2>
+              <div id="detail-sub" style="font-size:13px;color:var(--text-secondary)">0 треков</div>
+              <div class="detail-actions" id="detail-actions"></div>
             </div>
           </div>
-          <div class="track-list" id="pl-detail-tracks"></div>
-        </div>
-      </section>
 
-      <!-- ===== VIEW: SETTINGS ===== -->
-      <section class="view" id="view-settings">
-        <div class="page-header">
-          <h2 class="page-title">Настройки</h2>
-        </div>
-        <div class="settings-layout">
-          <nav class="settings-nav" id="settings-nav">
-            <button class="settings-nav-btn active" data-spane="appearance">Внешний вид</button>
-            <button class="settings-nav-btn" data-spane="player">Плеер и ползунок</button>
-            <button class="settings-nav-btn" data-spane="audio">Аудио и Эффекты</button>
-            <button class="settings-nav-btn" data-spane="services">Сервисы и токены</button>
-          </nav>
-
-          <div>
-            <!-- Pane: Appearance -->
-            <div class="settings-pane active" id="spane-appearance">
-              <div class="settings-card">
-                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
-                  <div>
-                    <div class="settings-card-title">Тема оформления (26 тем Dotify)</div>
-                    <div style="font-size:12.5px;color:var(--text-tertiary);margin-top:2px">13 палитр в тёмном и светлом варианте</div>
-                  </div>
-                  <div class="theme-mode-bar" id="theme-mode-bar">
-                    <button class="theme-mode-btn active" data-tmode="dark">Тёмная</button>
-                    <button class="theme-mode-btn" data-tmode="light">Светлая</button>
-                  </div>
-                </div>
-                <div class="themes-grid" id="themes-grid"></div>
-              </div>
-
-              <div class="settings-card">
-                <div class="settings-card-title">Шрифт интерфейса</div>
-                <div class="seg-grid" id="fonts-grid"></div>
-              </div>
-
-              <div class="settings-card">
-                <div class="settings-card-title">Скругление и стекло</div>
-                <div class="seg-grid" id="rounding-grid">
-                  <button class="seg-btn" data-round="none">Острые</button>
-                  <button class="seg-btn" data-round="small">Малые</button>
-                  <button class="seg-btn active" data-round="medium">Средние</button>
-                  <button class="seg-btn" data-round="large">Крупные</button>
-                </div>
-
-                <div class="capsule-slider-row">
-                  <div class="capsule-slider-head"><span>Размер текста</span><span id="val-font-size">15px</span></div>
-                  <div class="capsule-slider">
-                    <div class="capsule-slider-fill" id="fill-font-size"></div>
-                    <input type="range" id="range-font-size" min="13" max="18" step="1" value="15" />
-                  </div>
-                </div>
-
-                <div class="capsule-slider-row">
-                  <div class="capsule-slider-head"><span>Размытие стекла</span><span id="val-glass-blur">22px</span></div>
-                  <div class="capsule-slider">
-                    <div class="capsule-slider-fill" id="fill-glass-blur"></div>
-                    <input type="range" id="range-glass-blur" min="0" max="44" step="2" value="22" />
-                  </div>
-                </div>
-
-                <div class="capsule-slider-row">
-                  <div class="capsule-slider-head"><span>Плотность панелей</span><span id="val-glass-opacity">80%</span></div>
-                  <div class="capsule-slider">
-                    <div class="capsule-slider-fill" id="fill-glass-opacity"></div>
-                    <input type="range" id="range-glass-opacity" min="45" max="100" step="1" value="80" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Pane: Player -->
-            <div class="settings-pane" id="spane-player">
-              <div class="settings-card">
-                <div class="settings-card-title">Режим обложки в полноэкранном плеере</div>
-                <div class="seg-grid" id="fp-mode-grid">
-                  <button class="seg-btn active" data-fpmode="standard">Стандартный</button>
-                  <button class="seg-btn" data-fpmode="large">Большой (на весь верх)</button>
-                  <button class="seg-btn" data-fpmode="vinyl">Пластинка</button>
-                </div>
-              </div>
-
-              <div class="settings-card">
-                <div class="settings-card-title">Стиль ползунка перемотки</div>
-                <div class="settings-card-sub">Мгновенно применяется в полноэкранном плеере</div>
-                <div class="seek-styles-grid" id="seek-styles-grid"></div>
-              </div>
-            </div>
-
-            <!-- Pane: AudioFX -->
-            <div class="settings-pane" id="spane-audio">
-              <div class="settings-card">
-                <div class="settings-card-title">Эквалайзер и эффекты звука</div>
-                <div class="settings-card-sub">6-полосный EQ, Slowed / Sped Up, 8D / 16D панорама и Reverb</div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-                  <div id="fx-summary-text" style="font-size:13px;color:var(--text-secondary)">Стандартные настройки</div>
-                  <button class="btn-primary-pill" id="btn-open-fx-settings"><span class="ico ico-sm ico-tuning"></span>Открыть AudioFX</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Pane: Services & Tokens -->
-            <div class="settings-pane" id="spane-services">
-              <div class="settings-card">
-                <div class="settings-card-title">Яндекс Музыка</div>
-                <div class="field-group">
-                  <label class="field-label">OAuth токен</label>
-                  <div class="field-row">
-                    <input id="inp-ym-token" class="text-input" type="password" placeholder="y0_AgAAA..." />
-                    <button class="btn-secondary" id="btn-check-ym">Проверить</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="settings-card">
-                <div class="settings-card-title">VK Музыка</div>
-                <div class="field-group">
-                  <label class="field-label">Access Token (Kate Mobile)</label>
-                  <div class="field-row">
-                    <input id="inp-vk-token" class="text-input" type="password" placeholder="vk1.a...." />
-                    <button class="btn-secondary" id="btn-check-vk">Проверить</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="settings-card">
-                <div class="settings-card-title">SoundCloud</div>
-                <div class="field-group">
-                  <label class="field-label">Client ID</label>
-                  <div class="field-row">
-                    <input id="inp-sc-id" class="text-input" type="text" placeholder="Client ID" />
-                    <button class="btn-secondary" id="btn-discover-sc">Найти авто</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="settings-card">
-                <div class="settings-card-title">Nexory Gateway и режим запросов</div>
-                <div class="seg-grid" id="api-mode-grid">
-                  <button class="seg-btn active" data-apimode="auto">Авто (Напрямую → Gateway)</button>
-                  <button class="seg-btn" data-apimode="direct">Только напрямую</button>
-                  <button class="seg-btn" data-apimode="gateway">Через Gateway</button>
-                </div>
-                <div class="field-group">
-                  <label class="field-label">Gateway URL</label>
-                  <input id="inp-gw-url" class="text-input" type="text" placeholder="http://85.239.34.229" />
-                </div>
-                <div class="field-group">
-                  <label class="field-label">Gateway Secret</label>
-                  <input id="inp-gw-secret" class="text-input" type="password" placeholder="Secret" />
-                </div>
-                <div style="display:flex;gap:10px;align-items:center">
-                  <button class="btn-primary-pill" id="btn-save-services">Сохранить настройки</button>
-                  <span id="services-status" style="font-size:12.5px;color:var(--text-secondary)"></span>
-                </div>
-              </div>
+          <div class="dropzone-banner hidden" id="offline-dropzone">
+            <div style="font-weight:600;margin-bottom:4px">Перетащи сюда MP3 / FLAC / WAV / OGG / M4A или папку с музыкой</div>
+            <div style="font-size:12px;color:var(--text-tertiary);margin-bottom:12px">Метаданные ID3/FLAC и встроенные обложки считываются автоматически и работают без интернета</div>
+            <div style="display:flex;justify-content:center;gap:8px">
+              <button class="btn-primary-pill" id="btn-pick-files" style="height:32px;font-size:12.5px">Выбрать файлы</button>
+              <button class="btn-secondary" id="btn-pick-folder" style="height:32px;font-size:12.5px">Выбрать папку</button>
             </div>
           </div>
+
+          <div class="track-list" id="detail-tracks"></div>
         </div>
       </section>
     </main>
   </div>
 
-  <!-- Slim 1-Row Dotify Bottom Dock -->
+  <!-- Slim 1-Row Bottom Player Dock -->
   <footer class="player-dock" id="player-dock">
     <div class="dock-progress-hit" id="dock-progress-hit">
-      <div class="dock-progress-track">
-        <div class="dock-progress-fill" id="dock-progress-fill"></div>
-      </div>
+      <div class="dock-progress-track"><div class="dock-progress-fill" id="dock-progress-fill"></div></div>
     </div>
 
     <div class="dock-left">
-      <button class="dock-cover-btn" id="dock-cover-btn" title="Открыть плеер (F)">
+      <button class="dock-cover-btn" id="dock-cover-btn" title="Полноэкранный плеер (F)">
         <img id="dock-cover-img" src="assets/images/nexory-icon.png" alt="" />
       </button>
       <div class="dock-track-meta" id="dock-track-meta">
         <div class="dock-title" id="dock-title">Ничего не играет</div>
         <div class="dock-artist" id="dock-artist">Выбери трек или запусти Мою волну</div>
       </div>
-      <button class="icon-action" id="btn-dock-add" title="Добавить в плейлист">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+      <button class="icon-action" id="btn-dock-add" title="В плейлист">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
       </button>
       <button class="icon-action" id="btn-dock-like" title="Нравится (L)">
         <span class="ico ico-sm ico-heart" id="dock-like-ico"></span>
@@ -419,7 +323,7 @@
     <div class="dock-center">
       <button class="ctrl-btn" id="btn-repeat" title="Повтор"><span class="ico ico-sm ico-repeat"></span></button>
       <button class="ctrl-btn" id="btn-prev" title="Предыдущий"><span class="ico ico-sm ico-prev"></span></button>
-      <button class="ctrl-btn play-main" id="btn-play" title="Плей / Пауза (Пробел)"><span class="ico ico-play" id="dock-play-ico"></span></button>
+      <button class="ctrl-btn play-main" id="btn-play" title="Плей / Пауза"><span class="ico ico-play" id="dock-play-ico"></span></button>
       <button class="ctrl-btn" id="btn-next" title="Следующий"><span class="ico ico-sm ico-next"></span></button>
       <button class="ctrl-btn" id="btn-shuffle" title="Вперемешку"><span class="ico ico-sm ico-shuffle"></span></button>
     </div>
@@ -427,46 +331,25 @@
     <div class="dock-right">
       <div class="vol-wrap">
         <button class="icon-action" id="btn-mute" title="Звук">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7" stroke-linecap="round"/></svg>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7" stroke-linecap="round"/></svg>
         </button>
         <input class="vol-slider" id="vol-slider" type="range" min="0" max="1" step="0.01" value="0.9" />
       </div>
-      <button class="icon-action" id="btn-dock-fx" title="AudioFX и эквалайзер (E)"><span class="ico ico-sm ico-tuning"></span></button>
-      <button class="icon-action" id="btn-dock-queue" title="Очередь (Q)">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10" stroke-linecap="round"/></svg>
+      <button class="icon-action" id="btn-dock-fx" title="AudioFX (E)"><span class="ico ico-sm ico-tuning"></span></button>
+      <button class="icon-action" id="btn-dock-mini" title="Компактный мини-плеер">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
       </button>
-      <button class="icon-action" id="btn-dock-mini" title="Компактный мини-плеер поверх окон">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
-      </button>
-      <button class="icon-action" id="btn-dock-lyrics" title="Текст песни / Караоке" style="font-weight:700;font-size:13px">T</button>
+      <button class="icon-action" id="btn-dock-lyrics" title="Караоке текст" style="font-weight:700;font-size:13px">T</button>
     </div>
   </footer>
 
-  <!-- Right Queue Drawer -->
-  <aside class="queue-drawer" id="queue-drawer">
-    <div class="queue-head">
-      <h3>Очередь</h3>
-      <div style="display:flex;gap:6px;align-items:center">
-        <span id="queue-count" style="font-size:12px;color:var(--text-tertiary)">0</span>
-        <button class="icon-action" id="btn-queue-close" title="Закрыть">✕</button>
-      </div>
-    </div>
-    <div class="queue-body" id="queue-list"></div>
-  </aside>
-
-  <!-- Full-Screen Player Overlay -->
+  <!-- 1:1 FULL-SCREEN PLAYER + PROGRESSIVE BLUR KARAOKE -->
   <section class="full-player paused" id="full-player" data-fp-mode="standard">
     <div class="fp-ambient-bg" id="fp-ambient-bg"></div>
     <div class="fp-ambient-vignette"></div>
     <div class="fp-large-bleed" id="fp-large-bleed"></div>
 
     <div class="fp-top-bar" data-tauri-drag-region>
-      <div class="fp-top-tools">
-        <button class="fp-pill-btn" id="btn-fp-mode" title="Переключить стиль обложки">Стандартный</button>
-        <button class="fp-pill-btn" id="btn-fp-lyrics" title="Караоке текст">T Текст</button>
-        <button class="fp-pill-btn" id="btn-fp-fx"><span class="ico ico-sm ico-tuning" style="width:14px;height:14px"></span>FX</button>
-        <button class="fp-pill-btn" id="btn-fp-queue">Очередь</button>
-      </div>
       <button class="fp-close-btn" id="btn-fp-close" title="Свернуть плеер (Esc)">
         <span class="ico ico-down"></span>
       </button>
@@ -476,6 +359,12 @@
       <div class="fp-col-main">
         <div class="fp-cover-wrap" id="fp-cover-wrap">
           <img id="fp-cover-img" src="assets/images/nexory-icon.png" alt="" />
+          <button class="cover-corner-btn left" id="fp-btn-add" title="В плейлист">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+          </button>
+          <button class="cover-corner-btn right" id="fp-btn-like" title="Нравится">
+            <span class="ico ico-sm ico-heart" id="fp-like-ico"></span>
+          </button>
         </div>
 
         <div class="fp-meta">
@@ -494,32 +383,506 @@
           <span class="fp-time right" id="fp-dur-time">0:00</span>
         </div>
 
-        <div class="fp-controls-row">
-          <div class="fp-glass-capsule">
-            <button class="ctrl-btn" id="fp-btn-repeat"><span class="ico ico-sm ico-repeat"></span></button>
-            <button class="ctrl-btn" id="fp-btn-prev"><span class="ico ico-sm ico-prev"></span></button>
-            <button class="ctrl-btn play-main" id="fp-btn-play"><span class="ico ico-play" id="fp-play-ico"></span></button>
-            <button class="ctrl-btn" id="fp-btn-next"><span class="ico ico-sm ico-next"></span></button>
-            <button class="ctrl-btn" id="fp-btn-shuffle"><span class="ico ico-sm ico-shuffle"></span></button>
-          </div>
-          <div class="fp-glass-capsule">
-            <button class="ctrl-btn" id="fp-btn-add" title="В плейлист">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
-            </button>
-            <button class="ctrl-btn" id="fp-btn-like" title="Нравится">
-              <span class="ico ico-sm ico-heart" id="fp-like-ico"></span>
-            </button>
-          </div>
+        <div class="fp-clean-controls">
+          <button class="ctrl-btn" id="fp-btn-repeat"><span class="ico ico-sm ico-repeat"></span></button>
+          <button class="ctrl-btn" id="fp-btn-prev"><span class="ico ico-sm ico-prev"></span></button>
+          <button class="ctrl-btn play-main" id="fp-btn-play"><span class="ico ico-play" id="fp-play-ico"></span></button>
+          <button class="ctrl-btn" id="fp-btn-next"><span class="ico ico-sm ico-next"></span></button>
+          <button class="ctrl-btn" id="fp-btn-shuffle"><span class="ico ico-sm ico-shuffle"></span></button>
         </div>
       </div>
 
       <div class="fp-col-lyrics" id="fp-lyrics-box">
-        <div class="lyrics-empty">Нажми T, чтобы загрузить текст песни</div>
+        <div class="lyrics-empty">Включи трек, чтобы увидеть текст</div>
       </div>
+    </div>
+
+    <!-- Bottom Hover Indicator + Clean Floating Toolbar -->
+    <div class="fp-bottom-zone" id="fp-bottom-zone">
+      <div class="fp-bottom-tools">
+        <button class="fp-tool-btn" id="btn-fp-mode">Стандартный</button>
+        <button class="fp-tool-btn" id="btn-fp-lyrics">T Текст</button>
+        <button class="fp-tool-btn" id="btn-fp-fx"><span class="ico ico-xs ico-tuning"></span>FX</button>
+        <button class="fp-tool-btn" id="btn-fp-cache"><span class="ico ico-xs ico-download"></span>Кэш</button>
+        <button class="fp-tool-btn" id="btn-fp-queue">Очередь</button>
+      </div>
+      <div class="fp-bottom-pill"></div>
     </div>
   </section>
 
-  <!-- Compact Always-On-Top Mini-Player (376x92) -->
+  <!-- 1:1 DOTIFY SETTINGS OVERLAY SHEET (ALL 12 SECTIONS + SEARCH) -->
+  <div class="settings-overlay" id="settings-overlay">
+    <div class="settings-sheet">
+      <aside class="settings-sidebar">
+        <div class="settings-sidebar-scroll" id="settings-nav">
+          <div class="settings-brand-card">
+            <img src="assets/images/nexory-icon.png" alt="" />
+            <div>
+              <div style="font-weight:700;font-size:13.5px">Nexory Desktop</div>
+              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.1</div>
+            </div>
+          </div>
+
+          <div class="settings-group-label">Приложение</div>
+          <button class="snav-btn active" data-spane="general">Общее</button>
+          <button class="snav-btn" data-spane="audio">Аудио</button>
+          <button class="snav-btn" data-spane="storage">Хранилище</button>
+          <button class="snav-btn" data-spane="integrations">Интеграции</button>
+          <button class="snav-btn" data-spane="proxy">Прокси</button>
+          <button class="snav-btn" data-spane="keybinds">Клавиши</button>
+          <button class="snav-btn" data-spane="about">О приложении</button>
+
+          <div class="settings-group-label">Интерфейс</div>
+          <button class="snav-btn" data-spane="look">Вид</button>
+          <button class="snav-btn" data-spane="player">Плеер</button>
+          <button class="snav-btn" data-spane="miniplayer">Мини плеер</button>
+          <button class="snav-btn" data-spane="overlay">Оверлей</button>
+          <button class="snav-btn" data-spane="custom">Кастом</button>
+        </div>
+        <div class="settings-search-foot">
+          <div class="settings-search-box">
+            <span class="ico ico-xs ico-search" style="color:var(--text-tertiary)"></span>
+            <input id="settings-search-input" type="text" placeholder="Поиск" />
+          </div>
+        </div>
+      </aside>
+
+      <div class="settings-content" id="settings-content">
+        <div class="settings-content-head">
+          <h2 id="settings-pane-title">Общее</h2>
+          <button class="icon-action" id="btn-settings-close" title="Закрыть настройки (Esc)">✕</button>
+        </div>
+
+        <!-- 1. ОБЩЕЕ -->
+        <div class="spane active" id="spane-general">
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Язык приложения</div><div class="scard-desc">Язык интерфейса</div></div>
+              <div class="seg-grid" id="set-lang-grid">
+                <button class="seg-btn active" data-lang="ru">Русский</button>
+                <button class="seg-btn" data-lang="en">English</button>
+              </div>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Добавление в плейлист</div><div class="scard-desc">Куда встаёт новый трек</div></div>
+              <div class="seg-grid" id="set-addpos-grid">
+                <button class="seg-btn active" data-addpos="start">В начало</button>
+                <button class="seg-btn" data-addpos="end">В конец</button>
+              </div>
+            </div>
+          </div>
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Автозапуск Windows</div><div class="scard-desc">Nexory открывается сам при входе в Windows</div></div>
+              <button class="dot-switch" id="sw-autostart"></button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Сворачивать в трей</div><div class="scard-desc">Крестик прячет окно в трей, музыка играет дальше</div></div>
+              <button class="dot-switch on" id="sw-tray"></button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Экономия ресурсов</div><div class="scard-desc">Когда ставить волну и эффекты на паузу</div></div>
+              <div class="seg-grid" id="set-saver-grid">
+                <button class="seg-btn" data-saver="off">Выключено</button>
+                <button class="seg-btn" data-saver="minimized">При сворачивании</button>
+                <button class="seg-btn active" data-saver="background">В фоне</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. АУДИО -->
+        <div class="spane" id="spane-audio">
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Устройство вывода</div><div class="scard-desc">Выбор динамиков или наушников</div></div>
+              <select class="select-input" id="sel-audio-device" style="max-width:290px"></select>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Кроссфейд</div><div class="scard-desc">Плавный переход одного трека в следующий</div></div>
+              <button class="dot-switch" id="sw-crossfade"></button>
+            </div>
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Длительность кроссфейда</span><span id="val-crossfade-sec">4 с</span></div>
+              <div class="capsule-slider">
+                <div class="capsule-slider-fill" id="fill-crossfade-sec"></div>
+                <input type="range" id="range-crossfade-sec" min="1" max="12" step="1" value="4" />
+              </div>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Нормализация громкости</div><div class="scard-desc">Выравнивает громкость между тихими и громкими треками (DynamicsCompressor)</div></div>
+              <button class="dot-switch" id="sw-normalization"></button>
+            </div>
+          </div>
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Эквалайзер и эффекты (AudioFX)</div><div class="scard-desc" id="fx-summary-text">6-полосный EQ, 8D / 16D, Reverb, Скорость</div></div>
+              <button class="btn-primary-pill" id="btn-open-fx-settings">Открыть AudioFX</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. ХРАНИЛИЩЕ -->
+        <div class="spane" id="spane-storage">
+          <div class="scard">
+            <div class="scard-row">
+              <div>
+                <div class="scard-label">Офлайн-кэш и база SQLite</div>
+                <div class="scard-desc" id="storage-stats-text">Подсчёт...</div>
+              </div>
+              <button class="btn-secondary btn-danger" id="btn-clear-cache">Очистить кэш</button>
+            </div>
+          </div>
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Папки локальной музыки</div><div class="scard-desc">MP3, FLAC, WAV, OGG, M4A сканируются с тегами и обложками</div></div>
+              <div style="display:flex;gap:8px">
+                <button class="btn-secondary" id="btn-st-add-files">+ Файлы</button>
+                <button class="btn-primary-pill" id="btn-st-add-folder">+ Папка</button>
+              </div>
+            </div>
+            <div id="storage-folders-list" style="display:flex;flex-direction:column;gap:6px"></div>
+          </div>
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Загруженные / кэшированные треки</div><div class="scard-desc">Доступны без интернета в Медиатеке → Скачанные</div></div>
+            </div>
+            <div id="storage-cached-list" style="display:flex;flex-direction:column;gap:6px"></div>
+          </div>
+        </div>
+
+        <!-- 4. ИНТЕГРАЦИИ (Discord RPC + Яндекс + VK + SoundCloud) -->
+        <div class="spane" id="spane-integrations">
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Discord Rich Presence</div><div class="scard-desc">Показывает текущий трек, обложку и полосу прогресса в профиле Discord</div></div>
+              <button class="dot-switch" id="sw-discord"></button>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-discord-id" type="text" placeholder="Discord Application ID (из Discord Developer Portal)" />
+              <span class="status-pill" id="discord-status-pill">Отключено</span>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Яндекс Музыка</div><div class="scard-desc">Поиск, альбомы, исполнители, Моя волна и доступные потоки</div></div>
+              <span class="status-pill" id="ym-status-pill">Не подключено</span>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-ym-token" type="password" placeholder="OAuth-токен (y0_AgAAA...)" />
+              <button class="btn-secondary" id="btn-check-ym">Проверить</button>
+              <button class="btn-secondary btn-danger" id="btn-disc-ym">Отключить</button>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">VK Музыка</div><div class="scard-desc">Поиск и доступные пользователю треки/плейлисты</div></div>
+              <span class="status-pill" id="vk-status-pill">Не подключено</span>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-vk-token" type="password" placeholder="Access Token (Kate Mobile)" />
+              <button class="btn-secondary" id="btn-check-vk">Проверить</button>
+              <button class="btn-secondary btn-danger" id="btn-disc-vk">Отключить</button>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">SoundCloud</div><div class="scard-desc">Публичный API v2 через Client ID</div></div>
+              <span class="status-pill" id="sc-status-pill">Не подключено</span>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-sc-id" type="text" placeholder="Client ID" />
+              <button class="btn-secondary" id="btn-discover-sc">Авто</button>
+              <button class="btn-secondary" id="btn-check-sc">Проверить</button>
+              <button class="btn-secondary btn-danger" id="btn-disc-sc">Отключить</button>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-label">Режим запросов и опциональный Gateway</div>
+            <div class="seg-grid" id="api-mode-grid">
+              <button class="seg-btn active" data-apimode="direct">Напрямую (рекомендуется)</button>
+              <button class="seg-btn" data-apimode="auto">Напрямую → Gateway</button>
+              <button class="seg-btn" data-apimode="gateway">Только Gateway</button>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-gw-url" type="text" placeholder="Gateway URL (опционально)" />
+              <input class="text-input" id="inp-gw-secret" type="password" placeholder="Gateway Secret (опционально)" />
+              <button class="btn-primary-pill" id="btn-save-services">Сохранить</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. ПРОКСИ -->
+        <div class="spane" id="spane-proxy">
+          <div class="scard">
+            <div class="scard-label">Свой HTTP / SOCKS5 прокси</div>
+            <div class="scard-desc">Применяется ко всем сетевым запросам и аудиопотокам в Rust (например: socks5://127.0.0.1:1080 или http://host:port)</div>
+            <div class="field-row">
+              <input class="text-input" id="inp-proxy-url" type="text" placeholder="socks5://127.0.0.1:1080 или http://host:port (пусто = без прокси)" />
+              <button class="btn-primary-pill" id="btn-proxy-apply">Применить</button>
+              <button class="btn-secondary" id="btn-proxy-test">Проверить</button>
+            </div>
+            <div id="proxy-test-result" style="font-size:12.5px;color:var(--text-secondary)"></div>
+          </div>
+        </div>
+
+        <!-- 6. КЛАВИШИ -->
+        <div class="spane" id="spane-keybinds">
+          <div class="scard">
+            <div class="scard-label">Глобальные горячие клавиши</div>
+            <div class="scard-desc">Работают даже в свёрнутом окне и поверх игр. Медиаклавиши клавиатуры всегда активны дополнительно.</div>
+            <div class="scard-row">
+              <div><div class="scard-label">Плей / Пауза</div></div>
+              <button class="hotkey-btn" data-hk="toggle" id="hk-toggle">MediaPlayPause</button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Следующий трек</div></div>
+              <button class="hotkey-btn" data-hk="next" id="hk-next">MediaTrackNext</button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Предыдущий трек</div></div>
+              <button class="hotkey-btn" data-hk="prev" id="hk-prev">MediaTrackPrevious</button>
+            </div>
+            <div style="font-size:12px;color:var(--text-tertiary)">Внутри приложения: Пробел (пауза), ←/→ (±5с), F (полноэкранный), L (лайк), E (AudioFX), Ctrl+K (поиск), Esc (закрыть)</div>
+          </div>
+        </div>
+
+        <!-- 7. О ПРИЛОЖЕНИИ -->
+        <div class="spane" id="spane-about">
+          <div class="scard">
+            <div style="display:flex;align-items:center;gap:14px">
+              <img src="assets/images/nexory-icon.png" style="width:52px;height:52px;border-radius:14px" alt="" />
+              <div>
+                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.1.0</div>
+                <div style="font-size:12.5px;color:var(--text-tertiary)">Rust + Tauri v2 · Локальная SQLite БД · Независимая архитектура</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;padding-top:6px">
+              <button class="btn-secondary" id="btn-export-json-about">Экспорт медиатеки JSON</button>
+              <button class="btn-secondary btn-danger" id="btn-reset-settings">Сбросить оформление</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 8. ВИД (1:1 Dotify Screenshot 6!) -->
+        <div class="spane" id="spane-look">
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Темы (26 палитр Dotify)</div><div class="scard-desc">13 цветовых схем в тёмной и светлой версии</div></div>
+              <div class="theme-mode-bar" id="theme-mode-bar">
+                <button class="theme-mode-btn active" data-tmode="dark">Тёмная</button>
+                <button class="theme-mode-btn" data-tmode="light">Светлая</button>
+              </div>
+            </div>
+            <div class="themes-grid" id="themes-grid"></div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Шрифт</div><div class="scard-desc">Встроенные или свой файл .ttf / .otf / .woff2</div></div>
+              <div style="display:flex;gap:6px">
+                <button class="btn-secondary" id="btn-upload-font" style="height:30px;font-size:12px">Загрузить шрифт</button>
+                <button class="btn-secondary hidden" id="btn-remove-font" style="height:30px;font-size:12px">Удалить</button>
+              </div>
+            </div>
+            <div class="seg-grid" id="fonts-grid"></div>
+
+            <div class="scard-row">
+              <div><div class="scard-label">Жирность шрифта</div><div class="scard-desc">Насколько толстые буквы в обычном тексте</div></div>
+              <div class="seg-grid" id="font-weight-grid">
+                <button class="seg-btn active" data-fw="auto">Авто</button>
+                <button class="seg-btn" data-fw="400">400</button>
+                <button class="seg-btn" data-fw="500">500</button>
+                <button class="seg-btn" data-fw="600">600</button>
+                <button class="seg-btn" data-fw="700">700</button>
+              </div>
+            </div>
+
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Размер текста</span><span id="val-font-size">15px</span></div>
+              <div class="capsule-slider">
+                <div class="capsule-slider-fill" id="fill-font-size"></div>
+                <input type="range" id="range-font-size" min="13" max="18" step="1" value="15" />
+              </div>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-label">Скругление углов</div>
+            <div class="wireframe-box">
+              <div class="wf-cards"><div class="wf-card"></div><div class="wf-card"></div><div class="wf-card"></div><div class="wf-card"></div><div class="wf-card"></div></div>
+              <div class="wf-bar"><div style="width:90px;height:6px;border-radius:99px;background:hsl(var(--foreground)/.2)"></div><div class="wf-pill"></div></div>
+            </div>
+            <div class="seg-grid" id="rounding-grid">
+              <button class="seg-btn" data-round="none">Нет</button>
+              <button class="seg-btn" data-round="small">Маленькое</button>
+              <button class="seg-btn active" data-round="medium">Среднее</button>
+              <button class="seg-btn" data-round="large">Большое</button>
+            </div>
+
+            <div class="scard-row">
+              <div><div class="scard-label">Показывать площадки</div><div class="scard-desc">Значок сервиса рядом с длительностью трека</div></div>
+              <button class="dot-switch on" id="sw-platforms"></button>
+            </div>
+
+            <div class="scard-label" style="margin-top:4px">Кнопки окна</div>
+            <div class="wireframe-box" id="wf-win-preview">
+              <div class="wf-win-bar" id="wf-win-dots"><span>—</span><span>□</span><span>×</span></div>
+              <div class="wf-cards"><div class="wf-card" style="height:28px"></div><div class="wf-card" style="height:28px"></div><div class="wf-card" style="height:28px"></div><div class="wf-card" style="height:28px"></div><div class="wf-card" style="height:28px"></div></div>
+            </div>
+            <div class="seg-grid" id="win-buttons-grid">
+              <button class="seg-btn active" data-wbtn="auto">Авто</button>
+              <button class="seg-btn" data-wbtn="windows">Windows</button>
+              <button class="seg-btn" data-wbtn="macos">macOS</button>
+            </div>
+
+            <div class="scard-row">
+              <div><div class="scard-label">Масштаб в окне</div></div>
+              <div class="seg-grid" id="scale-win-grid">
+                <button class="seg-btn" data-scale="75">75%</button>
+                <button class="seg-btn" data-scale="90">90%</button>
+                <button class="seg-btn active" data-scale="100">100%</button>
+                <button class="seg-btn" data-scale="110">110%</button>
+                <button class="seg-btn" data-scale="125">125%</button>
+              </div>
+            </div>
+
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Размытие стекла</span><span id="val-glass-blur">22px</span></div>
+              <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-glass-blur"></div><input type="range" id="range-glass-blur" min="0" max="44" step="2" value="22" /></div>
+            </div>
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Плотность стекла</span><span id="val-glass-opacity">82%</span></div>
+              <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-glass-opacity"></div><input type="range" id="range-glass-opacity" min="45" max="100" step="1" value="82" /></div>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Позиция вкладок</div><div class="scard-desc">У какого края окна стоит панель навигации</div></div>
+              <div class="seg-grid" id="tabs-pos-grid">
+                <button class="seg-btn active" data-tpos="left">Слева</button>
+                <button class="seg-btn" data-tpos="top">Сверху</button>
+                <button class="seg-btn" data-tpos="bottom">Снизу</button>
+                <button class="seg-btn" data-tpos="right">Справа</button>
+              </div>
+            </div>
+            <div class="scard-label">Стиль вкладок</div>
+            <div class="tab-style-grid" id="tabs-style-grid">
+              <button class="tab-style-card active" data-tstyle="compact"><div class="ts-mini"><div class="ts-rail"></div><div class="ts-body"><span></span><span></span></div></div><span style="font-size:12px;font-weight:600">Компактный</span></button>
+              <button class="tab-style-card" data-tstyle="full"><div class="ts-mini"><div class="ts-rail wide"></div><div class="ts-body"><span></span><span></span></div></div><span style="font-size:12px;font-weight:600">Полный</span></button>
+              <button class="tab-style-card" data-tstyle="round"><div class="ts-mini"><div class="ts-rail round"></div><div class="ts-body"><span></span><span></span></div></div><span style="font-size:12px;font-weight:600">Круглый</span></button>
+              <button class="tab-style-card" data-tstyle="floating"><div class="ts-mini" style="padding:8px"><div class="ts-rail round"></div><div class="ts-body"><span></span><span></span></div></div><span style="font-size:12px;font-weight:600">Плавающий</span></button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Режим поиска</div><div class="scard-desc">Плавающей полосой сверху (как в Dotify) или отдельной страницей</div></div>
+              <div class="seg-grid" id="search-mode-grid">
+                <button class="seg-btn active" data-smode="top">Сверху</button>
+                <button class="seg-btn" data-smode="window">Окном</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 9. ПЛЕЕР -->
+        <div class="spane" id="spane-player">
+          <div class="scard">
+            <div class="scard-label">Режим обложки в полноэкранном плеере</div>
+            <div class="seg-grid" id="fp-mode-grid">
+              <button class="seg-btn active" data-fpmode="standard">Стандартный</button>
+              <button class="seg-btn" data-fpmode="large">Большой</button>
+              <button class="seg-btn" data-fpmode="vinyl">Пластинка</button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Живой FFT-анализатор</div><div class="scard-desc">Столбики «Живая волна» реагируют на реальный спектр звука</div></div>
+              <button class="dot-switch on" id="sw-visualizer"></button>
+            </div>
+          </div>
+          <div class="scard">
+            <div class="scard-label">Стиль ползунка перемотки</div>
+            <div class="seek-styles-grid" id="seek-styles-grid"></div>
+          </div>
+        </div>
+
+        <!-- 10. МИНИ ПЛЕЕР -->
+        <div class="spane" id="spane-miniplayer">
+          <div class="scard">
+            <div class="scard-label">Стиль нижнего мини-плеера</div>
+            <div class="seg-grid" id="mini-style-grid">
+              <button class="seg-btn active" data-mstyle="capsule">Капсула</button>
+              <button class="seg-btn" data-mstyle="flush">Во всю ширину</button>
+              <button class="seg-btn" data-mstyle="minimal">Минимализм</button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Компактное окно поверх всех окон</div><div class="scard-desc">Переключить окно в размер 392×96</div></div>
+              <button class="btn-primary-pill" id="btn-set-toggle-mini">Открыть мини-окно</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 11. ОВЕРЛЕЙ -->
+        <div class="spane" id="spane-overlay">
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Оверлей поверх игр и окон</div><div class="scard-desc">Полупрозрачная некликабельная карточка текущего трека и строки караоке</div></div>
+              <button class="dot-switch" id="sw-overlay"></button>
+            </div>
+            <div class="scard-row">
+              <div><div class="scard-label">Позиция на экране</div></div>
+              <div class="seg-grid" id="overlay-pos-grid">
+                <button class="seg-btn" data-ovpos="top-left">Сверху слева</button>
+                <button class="seg-btn active" data-ovpos="top-right">Сверху справа</button>
+                <button class="seg-btn" data-ovpos="bottom-left">Снизу слева</button>
+                <button class="seg-btn" data-ovpos="bottom-right">Снизу справа</button>
+              </div>
+            </div>
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Прозрачность оверлея</span><span id="val-ov-opacity">88%</span></div>
+              <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-ov-opacity"></div><input type="range" id="range-ov-opacity" min="30" max="100" step="2" value="88" /></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 12. КАСТОМ -->
+        <div class="spane" id="spane-custom">
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Свои обои приложения</div><div class="scard-desc">PNG / JPG / WebP фоном с размытием</div></div>
+              <div style="display:flex;gap:8px">
+                <button class="btn-primary-pill" id="btn-pick-wallpaper">Выбрать обои</button>
+                <button class="btn-secondary btn-danger" id="btn-clear-wallpaper">Сбросить</button>
+              </div>
+            </div>
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Размытие обоев</span><span id="val-wp-blur">12px</span></div>
+              <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-wp-blur"></div><input type="range" id="range-wp-blur" min="0" max="40" step="1" value="12" /></div>
+            </div>
+            <div class="capsule-slider-row">
+              <div class="capsule-slider-head"><span>Яркость обоев</span><span id="val-wp-opacity">32%</span></div>
+              <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-wp-opacity"></div><input type="range" id="range-wp-opacity" min="5" max="90" step="1" value="32" /></div>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div><div class="scard-label">Пользовательский CSS</div><div class="scard-desc">Применяется мгновенно и сохраняется в локальной БД</div></div>
+              <div style="display:flex;gap:8px">
+                <button class="btn-secondary" id="btn-clear-css">Очистить</button>
+                <button class="btn-primary-pill" id="btn-apply-css">Применить CSS</button>
+              </div>
+            </div>
+            <textarea class="code-area" id="inp-custom-css" placeholder="/* Например: .hero-greeting { letter-spacing: 0; } */"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compact Always-On-Top Mini-Player (392x96) -->
   <div class="mini-window" id="mini-window" data-tauri-drag-region>
     <div class="mini-cover"><img id="mini-cover-img" src="assets/images/nexory-icon.png" alt="" /></div>
     <div class="mini-info" data-tauri-drag-region>
@@ -540,66 +903,49 @@
   <!-- Modal: 12-Mood Wave Tuner -->
   <div class="modal-backdrop" id="modal-wave">
     <div class="modal-card">
-      <div class="modal-head">
-        <h3>Настройка Моей волны</h3>
-        <button class="icon-action" data-close-modal="modal-wave">✕</button>
-      </div>
+      <div class="modal-head"><h3>Настройка Моей волны</h3><button class="icon-action" data-close-modal="modal-wave">✕</button></div>
       <div class="mood-grid" id="wave-mood-grid"></div>
     </div>
   </div>
 
-  <!-- Modal: 1:1 Dotify AudioFX -->
+  <!-- Modal: AudioFX -->
   <div class="modal-backdrop" id="modal-fx">
     <div class="modal-card" style="max-width:520px">
-      <div class="modal-head">
-        <h3>AudioFX и Эквалайзер</h3>
-        <button class="icon-action" data-close-modal="modal-fx">✕</button>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="modal-head"><h3>AudioFX и Эквалайзер</h3><button class="icon-action" data-close-modal="modal-fx">✕</button></div>
+      <div style="display:flex;flex-direction:column;gap:14px">
         <div>
-          <div class="field-label" style="margin-bottom:8px">Скорость воспроизведения</div>
+          <div class="scard-desc" style="margin-bottom:6px">Скорость воспроизведения</div>
           <div class="seg-grid" id="fx-speed-pills">
             <button class="seg-btn" data-speed="slow">Slow 0.85×</button>
             <button class="seg-btn active" data-speed="default">Default 1.0×</button>
             <button class="seg-btn" data-speed="speed">Speed 1.18×</button>
             <button class="seg-btn" data-speed="custom">Своя</button>
           </div>
-          <div class="capsule-slider-row hidden" id="fx-custom-speed-wrap" style="margin-top:10px">
+          <div class="capsule-slider-row hidden" id="fx-custom-speed-wrap" style="margin-top:8px">
             <div class="capsule-slider-head"><span>Скорость</span><span id="val-fx-speed">1.00×</span></div>
-            <div class="capsule-slider">
-              <div class="capsule-slider-fill" id="fill-fx-speed"></div>
-              <input type="range" id="range-fx-speed" min="0.5" max="1.75" step="0.01" value="1" />
-            </div>
+            <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-fx-speed"></div><input type="range" id="range-fx-speed" min="0.5" max="1.75" step="0.01" value="1" /></div>
           </div>
         </div>
-
         <div>
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-            <div class="field-label">6-полосный эквалайзер</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px">
+            <div class="scard-desc">6-полосный эквалайзер</div>
             <div class="seg-grid" id="fx-eq-presets"></div>
           </div>
           <div class="eq-bars-grid" id="fx-eq-bars"></div>
         </div>
-
         <div>
-          <div class="field-label" style="margin-bottom:8px">Пространство</div>
+          <div class="scard-desc" style="margin-bottom:6px">Пространство</div>
           <div class="seg-grid" id="fx-space-pills">
             <button class="seg-btn active" data-space="normal">Обычный</button>
             <button class="seg-btn" data-space="8d">8D Audio</button>
             <button class="seg-btn" data-space="16d">16D Audio</button>
           </div>
         </div>
-
         <div class="capsule-slider-row">
           <div class="capsule-slider-head"><span>Reverb (реверберация)</span><span id="val-fx-reverb">0%</span></div>
-          <div class="capsule-slider">
-            <div class="capsule-slider-fill" id="fill-fx-reverb"></div>
-            <input type="range" id="range-fx-reverb" min="0" max="100" step="1" value="0" />
-          </div>
+          <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-fx-reverb"></div><input type="range" id="range-fx-reverb" min="0" max="100" step="1" value="0" /></div>
         </div>
-
-        <div style="display:flex;justify-content:space-between;gap:10px;padding-top:6px">
+        <div style="display:flex;justify-content:space-between;gap:10px;padding-top:4px">
           <button class="btn-secondary" id="btn-fx-reset">Сбросить</button>
           <button class="btn-primary-pill" id="btn-fx-save">Сохранить</button>
         </div>
@@ -607,14 +953,37 @@
     </div>
   </div>
 
+  <!-- Modal: Import Playlist / JSON -->
+  <div class="modal-backdrop" id="modal-import">
+    <div class="modal-card" style="text-align:center">
+      <div class="modal-head"><h3>Импорт медиатеки</h3><button class="icon-action" data-close-modal="modal-import">✕</button></div>
+      <div class="orbit-box">
+        <div class="orbit-ring">
+          <div class="orbit-node n1"><img src="assets/images/source-yandex-music.png" alt="YM" /></div>
+          <div class="orbit-node n2"><img src="assets/images/source-vk.png" alt="VK" /></div>
+          <div class="orbit-node n3"><img src="assets/images/source-soundcloud.png" alt="SC" /></div>
+        </div>
+        <img class="orbit-figure" src="assets/dotify/figure.png" alt="" />
+      </div>
+      <div style="font-size:12.5px;color:var(--text-tertiary);margin-bottom:12px">Ссылка на плейлист / альбом Яндекс Музыки или VK</div>
+      <div class="field-row" style="margin-bottom:10px">
+        <input id="import-url-input" class="text-input" type="text" placeholder="https://music.yandex.ru/playlists/..." />
+        <button class="btn-primary-pill" id="btn-import-run">Импорт</button>
+      </div>
+      <div id="import-status" style="font-size:12px;color:var(--text-secondary);min-height:16px;margin-bottom:10px"></div>
+      <div style="display:flex;justify-content:center;gap:8px;padding-top:10px;border-top:1px solid var(--border-subtle)">
+        <button class="btn-secondary" id="btn-export-json">Экспорт JSON</button>
+        <button class="btn-secondary" id="btn-import-json">Импорт JSON</button>
+        <input id="file-import-json" type="file" accept=".json" class="hidden" />
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Add Track to Playlist -->
   <div class="modal-backdrop" id="modal-add-pl">
     <div class="modal-card" style="max-width:400px">
-      <div class="modal-head">
-        <h3>Добавить в плейлист</h3>
-        <button class="icon-action" data-close-modal="modal-add-pl">✕</button>
-      </div>
-      <div id="add-pl-track-name" style="font-size:13px;color:var(--text-secondary);margin-bottom:12px"></div>
+      <div class="modal-head"><h3>Добавить в плейлист</h3><button class="icon-action" data-close-modal="modal-add-pl">✕</button></div>
+      <div id="add-pl-track-name" style="font-size:13px;color:var(--text-secondary);margin-bottom:10px"></div>
       <div class="pl-pick-list" id="add-pl-list"></div>
       <div class="field-row">
         <input id="quick-pl-name" class="text-input" type="text" placeholder="Новый плейлист..." />
@@ -626,19 +995,17 @@
   <!-- Modal: Create / Rename Playlist -->
   <div class="modal-backdrop" id="modal-pl-name">
     <div class="modal-card" style="max-width:380px">
-      <div class="modal-head">
-        <h3 id="modal-pl-name-title">Новый плейлист</h3>
-        <button class="icon-action" data-close-modal="modal-pl-name">✕</button>
-      </div>
-      <div class="field-group" style="margin-bottom:16px">
-        <input id="inp-pl-modal-name" class="text-input" type="text" placeholder="Название плейлиста" />
-      </div>
+      <div class="modal-head"><h3 id="modal-pl-name-title">Новый плейлист</h3><button class="icon-action" data-close-modal="modal-pl-name">✕</button></div>
+      <div style="margin-bottom:14px"><input id="inp-pl-modal-name" class="text-input" style="width:100%" type="text" placeholder="Название плейлиста" /></div>
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="btn-secondary" data-close-modal="modal-pl-name">Отмена</button>
         <button class="btn-primary-pill" id="btn-pl-modal-ok">Сохранить</button>
       </div>
     </div>
   </div>
+
+  <!-- Global Track Context Menu -->
+  <div class="ctx-menu" id="ctx-menu"></div>
 
   <div class="toast" id="toast"></div>
 

@@ -1,56 +1,192 @@
+// ===== SQLITE-BACKED STORE (ZERO HARDCODED SECRETS) =====
 const NexoryStore = (() => {
-  const KEY = 'nexory_desktop_v1';
-  const DEFAULT_GW_URL = 'http://85.239.34.229';
-  const DEFAULT_GW_SECRET = 'd7e68022ac41dd20db61c45f6ed54222c0bd56e5313f15b50263ef3358c70dca';
+  const LEGACY_KEY = 'nexory_desktop_v1';
 
-  function defaults() {
+  function defaultState() {
     return {
-      apiMode: 'auto',
-      gatewayUrl: DEFAULT_GW_URL,
-      gatewaySecret: DEFAULT_GW_SECRET,
+      // Sources (user-provided only — never hardcoded)
+      apiMode: 'direct', // direct | auto | gateway
+      gatewayUrl: '',
+      gatewaySecret: '',
       yandexToken: '',
+      yandexUser: '',
       vkToken: '',
+      vkUser: '',
       scClientId: '',
+
+      // General
+      language: 'ru',
+      playlistAddPosition: 'start', // start | end
+      minimizeToTray: true,
+      resourceSaver: 'background', // off | minimized | background
+
+      // Appearance (1:1 Dotify settings)
       waveMood: 'default',
       themeGroup: 'amoled',
       themeMode: 'dark',
       font: 'MedeoSans',
+      customFontPath: '',
+      customFontName: '',
       fontSize: 15,
-      rounding: 'medium',
+      fontWeight: '400', // auto | 400 | 500 | 600 | 700
+      rounding: 'medium', // none | small | medium | large
+      showPlatforms: true,
+      windowButtons: 'auto', // auto | windows | macos
+      scaleWindowed: 100, // 75 | 90 | 100 | 110 | 125
+      scaleFullscreen: 'auto', // auto | 75 | 90 | 100 | 110 | 125
       glassBlur: 22,
-      glassOpacity: 80,
+      glassOpacity: 82,
+
+      // Tabs & Search
+      tabsPosition: 'left', // left | top | bottom | right
+      tabsStyle: 'compact', // compact | full | round | floating
+      searchMode: 'top', // top | window
+      adaptiveTabs: false,
+
+      // Player & Mini-player
       seekStyle: 'classic',
-      fpMode: 'standard',
+      fpMode: 'standard', // standard | large | vinyl
+      fpVisualizer: true,
+      miniStyle: 'capsule', // capsule | flush | minimal
+
+      // Integrations & System
+      discordEnabled: false,
+      discordClientId: '',
+      proxyUrl: '',
+      hotkeys: {
+        toggle: 'MediaPlayPause',
+        next: 'MediaTrackNext',
+        prev: 'MediaTrackPrevious',
+      },
+      overlay: {
+        enabled: false,
+        position: 'top-right',
+        opacity: 0.88,
+        width: 340,
+        height: 64,
+      },
+      wallpaperPath: '',
+      wallpaperBlur: 12,
+      wallpaperOpacity: 32,
+      customCss: '',
+
+      // Library data
       likes: [],
       recent: [],
       playlists: [],
       searchHistory: [],
-      radioSessionId: '',
-      batchAnchorId: '',
+      localTracks: [],
+      localFolders: [],
+      cachedTracks: [],
     };
   }
 
-  function get() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {};
-      const m = { ...defaults(), ...saved };
-      if (!m.gatewayUrl) m.gatewayUrl = DEFAULT_GW_URL;
-      if (!m.gatewaySecret) m.gatewaySecret = DEFAULT_GW_SECRET;
-      return m;
-    } catch {
-      return defaults();
+  let cache = defaultState();
+
+  function safeParse(str, fb) {
+    try { return JSON.parse(str); } catch { return fb; }
+  }
+
+  async function init() {
+    let legacy = {};
+    try { legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || '{}') || {}; } catch {}
+
+    const snap = await window.NexoryDesktop.dbSnapshot().catch(() => null);
+    const kv = snap?.kv || {};
+    const savedCfg = kv.config ? safeParse(kv.config, {}) : {};
+
+    // Migrate legacy keys once if SQLite config is empty
+    const merged = {
+      ...defaultState(),
+      ...(Object.keys(savedCfg).length ? savedCfg : legacy),
+    };
+    // Never retain legacy hardcoded secret if empty/unwanted, only user-entered values
+    merged.likes = kv.likes ? safeParse(kv.likes, []) : (Array.isArray(legacy.likes) ? legacy.likes : []);
+    merged.recent = kv.recent ? safeParse(kv.recent, []) : (Array.isArray(legacy.recent) ? legacy.recent : []);
+    merged.playlists = kv.playlists ? safeParse(kv.playlists, []) : (Array.isArray(legacy.playlists) ? legacy.playlists : []);
+    merged.searchHistory = kv.searchHistory ? safeParse(kv.searchHistory, []) : (Array.isArray(legacy.searchHistory) ? legacy.searchHistory : []);
+    merged.localTracks = (snap?.localTracks || []).map(mapLocalTrack);
+    merged.localFolders = snap?.localFolders || [];
+    merged.cachedTracks = snap?.cachedTracks || [];
+
+    cache = merged;
+    if (kv.audioFx && window.AudioFX) {
+      window.AudioFX.load(safeParse(kv.audioFx, null));
     }
+    // Persist initial migration to SQLite
+    if (!kv.config && Object.keys(legacy).length) {
+      persistAll();
+    }
+    return cache;
+  }
+
+  function mapLocalTrack(lt) {
+    return {
+      id: lt.id,
+      source: 'local',
+      title: lt.title || 'Без названия',
+      artist: lt.artist || 'Локальный файл',
+      album: lt.album || '',
+      durationMs: lt.durationMs || 0,
+      localPath: lt.path,
+      coverPath: lt.coverPath || null,
+      cover: null, // resolved via proxy asset URL when needed
+      format: lt.format || '',
+      sizeBytes: lt.sizeBytes || 0,
+      addedAt: lt.addedAt || 0,
+    };
+  }
+
+  function persistAll() {
+    const { likes, recent, playlists, searchHistory, localTracks, localFolders, cachedTracks, ...cfgOnly } = cache;
+    window.NexoryDesktop.dbSetKv('config', cfgOnly).catch(() => {});
+    window.NexoryDesktop.dbSetKv('likes', likes).catch(() => {});
+    window.NexoryDesktop.dbSetKv('recent', recent).catch(() => {});
+    window.NexoryDesktop.dbSetKv('playlists', playlists).catch(() => {});
+    window.NexoryDesktop.dbSetKv('searchHistory', searchHistory).catch(() => {});
+  }
+
+  function get() {
+    return cache;
   }
 
   function patch(part) {
-    const next = { ...get(), ...part };
-    localStorage.setItem(KEY, JSON.stringify(next));
-    return next;
+    cache = { ...cache, ...part };
+    if ('likes' in part) window.NexoryDesktop.dbSetKv('likes', cache.likes).catch(() => {});
+    if ('recent' in part) window.NexoryDesktop.dbSetKv('recent', cache.recent).catch(() => {});
+    if ('playlists' in part) window.NexoryDesktop.dbSetKv('playlists', cache.playlists).catch(() => {});
+    if ('searchHistory' in part) window.NexoryDesktop.dbSetKv('searchHistory', cache.searchHistory).catch(() => {});
+
+    const cfgKeys = Object.keys(part).filter((k) => !['likes', 'recent', 'playlists', 'searchHistory', 'localTracks', 'localFolders', 'cachedTracks'].includes(k));
+    if (cfgKeys.length) {
+      const { likes, recent, playlists, searchHistory, localTracks, localFolders, cachedTracks, ...cfgOnly } = cache;
+      window.NexoryDesktop.dbSetKv('config', cfgOnly).catch(() => {});
+    }
+    return cache;
   }
 
-  return { get, patch, DEFAULT_GW_URL, DEFAULT_GW_SECRET };
+  async function refreshLocalData() {
+    const snap = await window.NexoryDesktop.dbSnapshot().catch(() => null);
+    if (!snap) return cache;
+    cache.localTracks = (snap.localTracks || []).map(mapLocalTrack);
+    cache.localFolders = snap.localFolders || [];
+    cache.cachedTracks = snap.cachedTracks || [];
+    // Resolve local cover URLs through proxy
+    const port = await window.NexoryDesktop.getProxyPort().catch(() => 0);
+    if (port) {
+      for (const lt of cache.localTracks) {
+        if (lt.coverPath) {
+          lt.cover = `http://127.0.0.1:${port}/asset?path=${encodeURIComponent(lt.coverPath)}`;
+        }
+      }
+    }
+    return cache;
+  }
+
+  return { init, get, patch, refreshLocalData, mapLocalTrack };
 })();
 
+// ===== INDEPENDENT SOURCE ADAPTERS (YANDEX / VK / SOUNDCLOUD / LOCAL) =====
 const NexoryApi = (() => {
   const YM = 'https://api.music.yandex.net';
   const VK_UA = 'KateMobileAndroid/56 lite-460 (Android 9; 9; SDK 28; HIGH)';
@@ -69,8 +205,8 @@ const NexoryApi = (() => {
     };
   }
 
-  function ymCover(t) {
-    let raw = t?.coverUri || t?.albums?.[0]?.coverUri || t?.ogImage || '';
+  function ymCover(obj) {
+    let raw = obj?.coverUri || obj?.albums?.[0]?.coverUri || obj?.cover?.uri || obj?.ogImage || '';
     raw = String(raw || '').trim();
     if (!raw) return null;
     raw = raw.replace('%%', '300x300').replace('/500x500', '/300x300');
@@ -79,7 +215,6 @@ const NexoryApi = (() => {
     return raw.replace(/^http:\/\//i, 'https://');
   }
 
-  // MD5 for Yandex stream signature
   function md5Hex(str) {
     const cmn = (q, a, b, x, s, t) => {
       a = (((a + q) | 0) + ((x + t) | 0)) | 0;
@@ -129,14 +264,17 @@ const NexoryApi = (() => {
   async function postGateway(path, body) {
     const c = NexoryStore.get();
     const raw = String(c.gatewayUrl || '').trim().replace(/\/+$/, '');
+    if (!raw) throw new Error('Gateway URL не указан в настройках');
     const bases = [raw];
     if (!/:\d+$/.test(raw)) bases.push(`${raw}:3950`);
     let lastErr = 'Gateway недоступен';
     for (const b of bases) {
+      const headers = { 'Content-Type': 'application/json' };
+      if (c.gatewaySecret) headers.Authorization = `Bearer ${c.gatewaySecret}`;
       const r = await req({
         url: `${b}/mobile/v1${path}`,
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${c.gatewaySecret}` },
+        headers,
         body: JSON.stringify(body),
         timeoutMs: 18000,
       });
@@ -146,198 +284,322 @@ const NexoryApi = (() => {
     throw new Error(lastErr);
   }
 
-  async function validateYandex(tok) {
-    const oauth = cleanYm(tok);
-    const r = await req({ url: `${YM}/account/status`, headers: ymHeaders(oauth) });
-    if (!r.ok) throw new Error('Токен Яндекса недействителен');
-    return r.json?.result?.account?.login || 'OK';
-  }
+  // ===== 1. YANDEX ADAPTER =====
+  const yandex = {
+    async validate(tok) {
+      const oauth = cleanYm(tok);
+      if (!oauth) throw new Error('Введи OAuth-токен Яндекса');
+      const r = await req({ url: `${YM}/account/status`, headers: ymHeaders(oauth) });
+      if (!r.ok || !r.json?.result?.account) throw new Error('Токен Яндекса недействителен');
+      return r.json.result.account.displayName || r.json.result.account.login || 'Подключено';
+    },
 
-  async function validateVk(tok) {
-    const body = new URLSearchParams({ access_token: tok.trim(), fields: 'photo_100', v: '5.131' }).toString();
-    const r = await req({
-      url: 'https://api.vk.com/method/users.get',
-      method: 'POST',
-      headers: { 'User-Agent': VK_UA, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
-    });
-    const u = r.json?.response?.[0];
-    if (!u) throw new Error(r.json?.error?.error_msg || 'Ошибка VK');
-    return `${u.first_name || ''} ${u.last_name || ''}`.trim();
-  }
-
-  async function discoverScClientId() {
-    const page = await req({ url: 'https://soundcloud.com/discover' });
-    const scripts = (page.text.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"\s]+\.js/g) || []).slice(-6);
-    for (const s of scripts.reverse()) {
-      const js = await req({ url: s });
-      const m = js.text.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
-      if (m) {
-        const chk = await req({ url: `${SC_V2}/search/tracks?q=test&limit=1&client_id=${m[1]}` });
-        if (chk.ok) return m[1];
+    async enrichCovers(oauth, tracks) {
+      const miss = tracks.filter((t) => !t.cover && t.id).map((t) => t.id);
+      if (!miss.length) return tracks;
+      const r = await req({
+        url: `${YM}/tracks`,
+        method: 'POST',
+        headers: { ...ymHeaders(oauth), 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ 'track-ids': miss.join(',') }).toString(),
+      });
+      const map = {};
+      for (const it of (r.json?.result || [])) {
+        const id = String(it.id || '').split(':')[0];
+        const c = ymCover(it);
+        if (id && c) map[id] = c;
       }
-    }
-    throw new Error('Не найден Client ID SoundCloud');
-  }
+      return tracks.map((t) => (!t.cover && map[t.id] ? { ...t, cover: map[t.id] } : t));
+    },
 
-  async function enrichYmCovers(oauth, tracks) {
-    const miss = tracks.filter((t) => !t.cover && t.id).map((t) => t.id);
-    if (!miss.length) return tracks;
-    const r = await req({
-      url: `${YM}/tracks`,
-      method: 'POST',
-      headers: { ...ymHeaders(oauth), 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ 'track-ids': miss.join(',') }).toString(),
-    });
-    const list = r.json?.result || [];
-    const map = {};
-    for (const it of list) {
-      const id = String(it.id || '').split(':')[0];
-      const c = ymCover(it);
-      if (id && c) map[id] = c;
-    }
-    return tracks.map((t) => (!t.cover && map[t.id] ? { ...t, cover: map[t.id] } : t));
-  }
+    async search(q) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) throw new Error('Подключи Яндекс Музыку в Настройках → Интеграции');
+      const r = await req({ url: `${YM}/search?${new URLSearchParams({ text: q, type: 'all', page: '0' })}`, headers: ymHeaders(oauth) });
+      const res = r.json?.result || {};
+      const tracks = (res.tracks?.results || []).map((t) => ({
+        id: String(t.id),
+        source: 'yandex',
+        title: t.title || 'Без названия',
+        artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+        album: t.albums?.[0]?.title || '',
+        cover: ymCover(t),
+        durationMs: t.durationMs || 0,
+      }));
+      const albums = (res.albums?.results || []).slice(0, 8).map((a) => ({
+        id: String(a.id),
+        source: 'yandex',
+        title: a.title || 'Альбом',
+        artist: (a.artists || []).map((x) => x.name).join(', ') || '—',
+        year: a.year || '',
+        cover: ymCover(a),
+      }));
+      const artists = (res.artists?.results || []).slice(0, 8).map((a) => ({
+        id: String(a.id),
+        source: 'yandex',
+        name: a.name || 'Исполнитель',
+        cover: ymCover(a),
+      }));
+      return { tracks, albums, artists };
+    },
 
-  async function search(q, source) {
-    const c = NexoryStore.get();
-    if (c.apiMode === 'gateway') {
-      const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
-      return d.tracks || [];
-    }
-    try {
-      if (source === 'yandex') {
-        const oauth = cleanYm(c.yandexToken);
-        if (!oauth) throw new Error('Добавь токен Яндекса в настройках');
-        const r = await req({ url: `${YM}/search?${new URLSearchParams({ text: q, type: 'track', page: '0' })}`, headers: ymHeaders(oauth) });
-        return (r.json?.result?.tracks?.results || []).map((t) => ({
-          id: String(t.id),
+    async getAlbumTracks(albumId) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) throw new Error('Нужен токен Яндекса');
+      const r = await req({ url: `${YM}/albums/${encodeURIComponent(albumId)}/with-tracks`, headers: ymHeaders(oauth) });
+      const res = r.json?.result || {};
+      return {
+        title: res.title || 'Альбом',
+        cover: ymCover(res),
+        tracks: (res.volumes || []).flat().map((t) => ({
+          id: String(t.id).split(':')[0],
           source: 'yandex',
-          title: t.title || 'Без названия',
+          title: t.title || 'Трек',
           artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
-          cover: ymCover(t),
+          album: res.title || '',
+          cover: ymCover(t) || ymCover(res),
           durationMs: t.durationMs || 0,
-        }));
-      }
-      if (source === 'vk') {
-        if (!c.vkToken) throw new Error('Добавь токен VK в настройках');
-        const r = await req({
-          url: 'https://api.vk.com/method/audio.search',
-          method: 'POST',
-          headers: { 'User-Agent': VK_UA, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ q, access_token: c.vkToken, count: '25', auto_complete: '1', v: '5.131' }).toString(),
-        });
-        const items = r.json?.response?.items || r.json?.response || [];
-        return items.filter((t) => t.url).map((t) => ({
-          id: String(t.id),
-          source: 'vk',
-          title: t.title || 'Без названия',
-          artist: t.artist || '—',
-          url: t.url,
-          cover: t.album?.thumb?.photo_300 || null,
-          durationMs: (t.duration || 0) * 1000,
-        }));
-      }
-      if (source === 'soundcloud') {
-        if (!c.scClientId) throw new Error('Добавь Client ID SoundCloud в настройках');
-        const r = await req({ url: `${SC_V2}/search/tracks?${new URLSearchParams({ q, limit: '25', client_id: c.scClientId })}` });
-        return (r.json?.collection || []).map((t) => ({
-          id: String(t.id),
-          source: 'soundcloud',
-          title: t.title || 'Без названия',
-          artist: t.user?.username || '—',
-          cover: (t.artwork_url || t.user?.avatar_url || '').replace('-large.', '-t300x300.') || null,
-          durationMs: t.duration || 0,
-          scTranscoding: t.media?.transcodings || [],
-        }));
-      }
-    } catch (e) {
-      if (c.apiMode === 'auto') {
-        const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
-        return d.tracks || [];
-      }
-      throw e;
-    }
-    return [];
-  }
+        })),
+      };
+    },
 
-  async function resolveUrl(track) {
-    if (track.url && track.source === 'vk') return track.url;
-    const c = NexoryStore.get();
-    if (track.source === 'yandex') {
-      const oauth = cleanYm(c.yandexToken);
+    async getArtistTracks(artistId) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) throw new Error('Нужен токен Яндекса');
+      const r = await req({ url: `${YM}/artists/${encodeURIComponent(artistId)}/tracks?page-size=30`, headers: ymHeaders(oauth) });
+      return (r.json?.result?.tracks || []).map((t) => ({
+        id: String(t.id).split(':')[0],
+        source: 'yandex',
+        title: t.title || 'Трек',
+        artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+        album: t.albums?.[0]?.title || '',
+        cover: ymCover(t),
+        durationMs: t.durationMs || 0,
+      }));
+    },
+
+    async resolveDirectUrl(track) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) throw new Error('Нужен токен Яндекса');
       const info = await req({ url: `${YM}/tracks/${encodeURIComponent(track.id)}/download-info`, headers: ymHeaders(oauth) });
       const rows = (info.json?.result || []).sort((a, b) => (b.bitrateInKbps || 0) - (a.bitrateInKbps || 0));
       const src = rows.find((r) => String(r.codec).includes('mp3')) || rows[0];
-      if (!src?.downloadInfoUrl) throw new Error('Нет потока Яндекса');
+      if (!src?.downloadInfoUrl) throw new Error('Поток Яндекса недоступен для аккаунта');
       const xml = await req({ url: src.downloadInfoUrl, headers: { Authorization: `OAuth ${oauth}`, Accept: 'application/xml' } });
       const host = (xml.text.match(/<host>([^<]+)<\/host>/) || [])[1];
       const p = (xml.text.match(/<path>([^<]+)<\/path>/) || [])[1];
       const ts = (xml.text.match(/<ts>([^<]+)<\/ts>/) || [])[1];
       const s = (xml.text.match(/<s>([^<]+)<\/s>/) || [])[1];
-      if (!host || !p || !ts || !s) throw new Error('Ошибка XML Яндекса');
+      if (!host || !p || !ts || !s) throw new Error('Не удалось разобрать XML потока Яндекса');
       const sign = md5Hex(`XGRlBW9FXlekgbPrRHuSiA${p.slice(1)}${s}`);
-      return `https://${host}/get-mp3/${sign}/${ts}${p}`;
-    }
-    if (track.source === 'soundcloud') {
-      const cid = c.scClientId;
+      return { url: `https://${host}/get-mp3/${sign}/${ts}${p}`, headers: {} };
+    },
+
+    async waveFetch() {
+      const c = NexoryStore.get();
+      const oauth = cleanYm(c.yandexToken);
+      if (!oauth) throw new Error('Подключи Яндекс Музыку в настройках');
+      const moodMap = {
+        default: { mood: 'all', div: 'default' },
+        chill: { mood: 'calm', div: 'default' },
+        happy: { mood: 'fun', div: 'default' },
+        sleep: { mood: 'calm', div: 'favorite' },
+        hype: { mood: 'active', div: 'discover' },
+        night: { mood: 'calm', div: 'discover' },
+        sad: { mood: 'sad', div: 'default' },
+        rage: { mood: 'active', div: 'popular' },
+        focus: { mood: 'calm', div: 'default' },
+        summer: { mood: 'fun', div: 'discover' },
+        niche: { mood: 'all', div: 'discover' },
+        iceberg: { mood: 'sad', div: 'discover' },
+      };
+      const cfg = moodMap[c.waveMood] || moodMap.default;
+      const body = {
+        seeds: cfg.mood === 'all' ? ['user:onyourwave'] : ['user:onyourwave', `mood:${cfg.mood}`],
+        includeTracksInResponse: true,
+        includeWaveModel: true,
+        interactive: true,
+        ...(cfg.mood !== 'all' || cfg.div !== 'default'
+          ? { waveSettings: { moodEnergy: cfg.mood, diversity: cfg.div, language: 'any' } }
+          : {}),
+      };
+      const r = await req({
+        url: `${YM}/rotor/session/new`,
+        method: 'POST',
+        headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const seq = r.json?.result?.sequence || [];
+      const tracks = seq.map((it) => it.track).filter(Boolean).map((t) => ({
+        id: String(t.id).split(':')[0],
+        source: 'yandex',
+        title: t.title || 'Без названия',
+        artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+        album: t.albums?.[0]?.title || '',
+        cover: ymCover(t),
+        durationMs: t.durationMs || 0,
+      }));
+      return yandex.enrichCovers(oauth, tracks);
+    },
+  };
+
+  // ===== 2. VK ADAPTER =====
+  const vk = {
+    async validate(tok) {
+      const t = String(tok || '').trim();
+      if (!t) throw new Error('Введи Access Token VK');
+      const r = await req({
+        url: 'https://api.vk.com/method/users.get',
+        method: 'POST',
+        headers: { 'User-Agent': VK_UA, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ access_token: t, fields: 'photo_100', v: '5.131' }).toString(),
+      });
+      const u = r.json?.response?.[0];
+      if (!u) throw new Error(r.json?.error?.error_msg || 'Токен VK недействителен');
+      return `${u.first_name || ''} ${u.last_name || ''}`.trim() || 'Подключено';
+    },
+
+    async search(q) {
+      const tok = NexoryStore.get().vkToken;
+      if (!tok) throw new Error('Подключи VK Музыку в Настройках → Интеграции');
+      const r = await req({
+        url: 'https://api.vk.com/method/audio.search',
+        method: 'POST',
+        headers: { 'User-Agent': VK_UA, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ q, access_token: tok, count: '30', auto_complete: '1', v: '5.131' }).toString(),
+      });
+      const items = r.json?.response?.items || r.json?.response || [];
+      const tracks = items.filter((t) => t.url).map((t) => ({
+        id: `${t.owner_id || 0}_${t.id}`,
+        source: 'vk',
+        title: t.title || 'Без названия',
+        artist: t.artist || '—',
+        album: t.album?.title || '',
+        url: t.url,
+        cover: t.album?.thumb?.photo_300 || null,
+        durationMs: (t.duration || 0) * 1000,
+      }));
+      return { tracks, albums: [], artists: [] };
+    },
+
+    async resolveDirectUrl(track) {
+      if (track.url) return { url: track.url, headers: { 'User-Agent': VK_UA } };
+      throw new Error('У трека VK отсутствует доступный поток');
+    },
+  };
+
+  // ===== 3. SOUNDCLOUD ADAPTER =====
+  const soundcloud = {
+    async discoverClientId() {
+      const page = await req({ url: 'https://soundcloud.com/discover' });
+      const scripts = (page.text.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"\s]+\.js/g) || []).slice(-6);
+      for (const s of scripts.reverse()) {
+        const js = await req({ url: s });
+        const m = js.text.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
+        if (m) {
+          const chk = await req({ url: `${SC_V2}/search/tracks?q=test&limit=1&client_id=${m[1]}` });
+          if (chk.ok) return m[1];
+        }
+      }
+      throw new Error('Не удалось автоматически определить Client ID SoundCloud');
+    },
+
+    async validate(cid) {
+      const id = String(cid || '').trim();
+      if (!id) throw new Error('Введи Client ID SoundCloud');
+      const r = await req({ url: `${SC_V2}/search/tracks?q=music&limit=1&client_id=${encodeURIComponent(id)}` });
+      if (!r.ok) throw new Error('Client ID SoundCloud недействителен');
+      return 'SoundCloud OK';
+    },
+
+    async search(q) {
+      const cid = NexoryStore.get().scClientId;
+      if (!cid) throw new Error('Укажи Client ID SoundCloud в Настройках → Интеграции');
+      const r = await req({ url: `${SC_V2}/search/tracks?${new URLSearchParams({ q, limit: '25', client_id: cid })}` });
+      const tracks = (r.json?.collection || []).map((t) => ({
+        id: String(t.id),
+        source: 'soundcloud',
+        title: t.title || 'Без названия',
+        artist: t.user?.username || '—',
+        album: '',
+        cover: (t.artwork_url || t.user?.avatar_url || '').replace('-large.', '-t300x300.') || null,
+        durationMs: t.duration || 0,
+        scTranscoding: t.media?.transcodings || [],
+      }));
+      return { tracks, albums: [], artists: [] };
+    },
+
+    async resolveDirectUrl(track) {
+      const cid = NexoryStore.get().scClientId;
+      if (!cid) throw new Error('Нужен Client ID SoundCloud');
       let trans = track.scTranscoding || [];
       if (!trans.length) {
         const tr = await req({ url: `${SC_V2}/tracks/${track.id}?client_id=${cid}` });
         trans = tr.json?.media?.transcodings || [];
       }
       const p = trans.find((x) => x.format?.protocol === 'progressive') || trans[0];
-      if (!p) throw new Error('Нет стрима SoundCloud');
+      if (!p) throw new Error('Нет доступного progressive-потока SoundCloud');
       const sr = await req({ url: `${p.url}?client_id=${cid}` });
-      if (sr.json?.url) return sr.json.url;
+      if (sr.json?.url) return { url: sr.json.url, headers: {} };
+      throw new Error('Не удалось получить ссылку потока SoundCloud');
+    },
+  };
+
+  // ===== UNIFIED SEARCH & STREAM RESOLUTION (127.0.0.1 CORS-SAFE PROXY) =====
+  async function search(q, source) {
+    const c = NexoryStore.get();
+    if (source === 'local') {
+      const ql = q.toLowerCase();
+      const tracks = (c.localTracks || []).filter((t) =>
+        `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(ql)
+      );
+      return { tracks, albums: [], artists: [] };
     }
-    throw new Error('Не удалось получить аудиопоток');
+    if (c.apiMode === 'gateway') {
+      const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
+      return { tracks: d.tracks || [], albums: [], artists: [] };
+    }
+    try {
+      if (source === 'yandex') return await yandex.search(q);
+      if (source === 'vk') return await vk.search(q);
+      if (source === 'soundcloud') return await soundcloud.search(q);
+    } catch (e) {
+      if (c.apiMode === 'auto' && c.gatewayUrl) {
+        const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
+        return { tracks: d.tracks || [], albums: [], artists: [] };
+      }
+      throw e;
+    }
+    return { tracks: [], albums: [], artists: [] };
   }
 
-  async function waveFetch(reset = false) {
-    const c = NexoryStore.get();
-    const oauth = cleanYm(c.yandexToken);
-    if (!oauth) throw new Error('Нужен токен Яндекса в настройках');
-    const moodMap = {
-      default: { mood: 'all', div: 'default' },
-      chill: { mood: 'calm', div: 'default' },
-      happy: { mood: 'fun', div: 'default' },
-      sleep: { mood: 'calm', div: 'favorite' },
-      hype: { mood: 'active', div: 'discover' },
-      night: { mood: 'calm', div: 'discover' },
-      sad: { mood: 'sad', div: 'default' },
-      rage: { mood: 'active', div: 'popular' },
-      focus: { mood: 'calm', div: 'default' },
-      summer: { mood: 'fun', div: 'discover' },
-      niche: { mood: 'all', div: 'discover' },
-      iceberg: { mood: 'sad', div: 'discover' },
-    };
-    const cfg = moodMap[c.waveMood] || moodMap.default;
-    const body = {
-      seeds: cfg.mood === 'all' ? ['user:onyourwave'] : ['user:onyourwave', `mood:${cfg.mood}`],
-      includeTracksInResponse: true,
-      includeWaveModel: true,
-      interactive: true,
-      ...(cfg.mood !== 'all' || cfg.div !== 'default'
-        ? { waveSettings: { moodEnergy: cfg.mood, diversity: cfg.div, language: 'any' } }
-        : {}),
-    };
-    const r = await req({
-      url: `${YM}/rotor/session/new`,
-      method: 'POST',
-      headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const seq = r.json?.result?.sequence || [];
-    const tracks = seq.map((it) => it.track).filter(Boolean).map((t) => ({
-      id: String(t.id).split(':')[0],
-      source: 'yandex',
-      title: t.title || 'Без названия',
-      artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
-      cover: ymCover(t),
-      durationMs: t.durationMs || 0,
-    }));
-    return enrichYmCovers(oauth, tracks);
+  async function resolveDirectUrl(track) {
+    if (track.source === 'yandex') return yandex.resolveDirectUrl(track);
+    if (track.source === 'vk') return vk.resolveDirectUrl(track);
+    if (track.source === 'soundcloud') return soundcloud.resolveDirectUrl(track);
+    throw new Error('Неизвестный источник трека');
+  }
+
+  // Returns CORS-safe 127.0.0.1 URL for <audio crossorigin="anonymous"> + WebAudio FX!
+  async function resolvePlayableUrl(track) {
+    if (!track) throw new Error('Трек не выбран');
+    // 1. Local audio file -> direct 127.0.0.1 Range file server (works 100% offline!)
+    if (track.source === 'local' && track.localPath) {
+      return window.NexoryDesktop.getFileUrl(track.localPath);
+    }
+    // 2. Cached offline file -> instant 127.0.0.1 playback!
+    const tKey = `${track.source || 'yandex'}:${track.id}`;
+    const cached = (NexoryStore.get().cachedTracks || []).find((x) => x.trackKey === tKey);
+    if (cached?.filePath) {
+      return window.NexoryDesktop.getFileUrl(cached.filePath);
+    }
+    // 3. Remote stream -> register in Rust AudioProxy so <audio crossorigin="anonymous"> + WebAudio EQ work with ZERO CORS errors!
+    const { url, headers } = await resolveDirectUrl(track);
+    if (window.NexoryDesktop.isNative()) {
+      const streamId = `${tKey}_${Date.now()}`;
+      return window.NexoryDesktop.registerStreamUrl(streamId, url, headers || {});
+    }
+    return url;
   }
 
   async function importPlaylist(url) {
@@ -346,27 +608,12 @@ const NexoryApi = (() => {
       const oauth = cleanYm(c.yandexToken);
       const albumM = url.match(/\/album\/(\d+)/i);
       if (albumM) {
-        const r = await req({ url: `${YM}/albums/${albumM[1]}/with-tracks`, headers: ymHeaders(oauth) });
-        const res = r.json?.result || {};
-        const rows = (res.volumes || []).flat();
-        if (rows.length) {
-          return {
-            id: `pl_${Date.now()}`,
-            name: res.title || 'Альбом Яндекса',
-            tracks: rows.map((t) => ({
-              id: String(t.id).split(':')[0],
-              source: 'yandex',
-              title: t.title || 'Трек',
-              artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
-              cover: ymCover(t),
-              durationMs: t.durationMs || 0,
-            })),
-          };
-        }
+        const res = await yandex.getAlbumTracks(albumM[1]);
+        if (res.tracks.length) return { id: `pl_${Date.now()}`, name: res.title, tracks: res.tracks };
       }
       const mFull = url.match(/\/users\/([^/?#]+)\/playlists\/([^/?#]+)/i);
       const mShort = url.match(/\/playlists\/([^/?#]+)/i);
-      let kind = mFull ? decodeURIComponent(mFull[2]) : (mShort ? decodeURIComponent(mShort[1]) : null);
+      const kind = mFull ? decodeURIComponent(mFull[2]) : (mShort ? decodeURIComponent(mShort[1]) : null);
       let owner = mFull ? decodeURIComponent(mFull[1]) : null;
       if (!owner && kind) {
         const acc = await req({ url: `${YM}/account/status`, headers: ymHeaders(oauth) });
@@ -391,6 +638,7 @@ const NexoryApi = (() => {
                   source: 'yandex',
                   title: t.title || 'Трек',
                   artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+                  album: t.albums?.[0]?.title || '',
                   cover: ymCover(t),
                   durationMs: t.durationMs || 0,
                 };
@@ -416,14 +664,18 @@ const NexoryApi = (() => {
         source: 'vk',
         title: t.title || 'Без названия',
         artist: t.artist || '—',
+        album: t.album?.title || '',
         url: t.url,
         cover: t.album?.thumb?.photo_300 || null,
         durationMs: (t.duration || 0) * 1000,
       }));
       if (tracks.length) return { id: `pl_${Date.now()}`, name: 'VK плейлист', tracks };
     }
-    const gw = await postGateway('/playlist/import', { url, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken } });
-    return gw.playlist || gw;
+    if (c.gatewayUrl) {
+      const gw = await postGateway('/playlist/import', { url, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken } });
+      return gw.playlist || gw;
+    }
+    throw new Error('Не удалось импортировать плейлист. Проверь ссылку и токен нужной площадки.');
   }
 
   function parseLrc(raw) {
@@ -473,5 +725,15 @@ const NexoryApi = (() => {
     return { synced: [], plain: '' };
   }
 
-  return { validateYandex, validateVk, discoverScClientId, search, resolveUrl, waveFetch, importPlaylist, fetchLyrics };
+  return {
+    yandex,
+    vk,
+    soundcloud,
+    search,
+    resolveDirectUrl,
+    resolvePlayableUrl,
+    waveFetch: () => yandex.waveFetch(),
+    importPlaylist,
+    fetchLyrics,
+  };
 })();

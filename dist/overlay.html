@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Nexory Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: 'Segoe UI', -apple-system, sans-serif;
+      color: #fff;
+      user-select: none;
+    }
+    .card {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      height: 100%;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: rgba(12, 12, 16, var(--ov-alpha, 0.86));
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(22px);
+      overflow: hidden;
+      opacity: 1;
+      transition: opacity 0.25s ease;
+    }
+    .card.idle { opacity: 0.45; }
+    .cover {
+      width: 42px;
+      height: 42px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: rgba(255,255,255,0.08);
+    }
+    .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .meta { flex: 1; min-width: 0; }
+    .title {
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sub {
+      font-size: 11.5px;
+      color: rgba(255,255,255,0.68);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 2px;
+    }
+    .prog {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2.5px;
+      background: rgba(255,255,255,0.12);
+    }
+    .prog-fill {
+      height: 100%;
+      width: 0%;
+      background: #ffffff;
+      transition: width 0.25s linear;
+    }
+  </style>
+</head>
+<body>
+  <div class="card idle" id="card">
+    <div class="cover"><img id="cover" src="assets/images/nexory-icon.png" alt="" /></div>
+    <div class="meta">
+      <div class="title" id="title">Nexory</div>
+      <div class="sub" id="sub">Ожидание трека...</div>
+    </div>
+    <div class="prog"><div class="prog-fill" id="fill"></div></div>
+  </div>
+  <script>
+    const t = window.__TAURI__;
+    if (t?.event?.listen) {
+      t.event.listen('overlay-data', (ev) => {
+        const d = ev.payload || {};
+        if (d.opacity != null) {
+          document.documentElement.style.setProperty('--ov-alpha', String(d.opacity));
+        }
+        document.getElementById('card').classList.toggle('idle', !d.playing);
+        if (d.title) document.getElementById('title').textContent = d.title;
+        const line = d.lyric || d.artist || '';
+        document.getElementById('sub').textContent = line;
+        if (d.cover) document.getElementById('cover').src = d.cover;
+        if (d.progress != null) {
+          document.getElementById('fill').style.width = `${Math.max(0, Math.min(100, d.progress))}%`;
+        }
+      });
+    }
+  </script>
+</body>
+</html>
