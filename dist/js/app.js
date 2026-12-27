@@ -31,20 +31,43 @@
     { id: 'large', label: 'Большой' },
     { id: 'vinyl', label: 'Пластинка' },
   ];
-  const SETTINGS_TITLES = {
-    general: 'Общее',
-    audio: 'Аудио',
-    storage: 'Хранилище',
-    integrations: 'Интеграции',
-    proxy: 'Прокси',
-    keybinds: 'Клавиши',
-    about: 'О приложении',
-    look: 'Вид',
-    player: 'Плеер',
-    miniplayer: 'Мини плеер',
-    overlay: 'Оверлей',
-    custom: 'Кастом',
+  const FP_BG_MODES = [
+    { id: 'blur', label: 'Размытие' },
+    { id: 'glow', label: 'Пятно' },
+    { id: 'dark', label: 'Затемнение' },
+    { id: 'animated', label: 'Анимированный' },
+  ];
+  const MINI_PRESETS = {
+    full: { miniPreset: 'full', miniBg: 'default', miniProgressLine: true, miniProgressBg: false, miniProgressRing: false, miniCoverShape: 'default', miniBorderShape: 'default', miniStyle: 'capsule' },
+    rounded: { miniPreset: 'rounded', miniBg: 'default', miniProgressLine: false, miniProgressBg: false, miniProgressRing: true, miniCoverShape: 'pill', miniBorderShape: 'pill', miniStyle: 'capsule' },
+    hybrid: { miniPreset: 'hybrid', miniBg: 'default', miniProgressLine: false, miniProgressBg: true, miniProgressRing: false, miniCoverShape: 'default', miniBorderShape: 'default', miniStyle: 'capsule' },
+    deck: { miniPreset: 'deck', miniBg: 'cover', miniProgressLine: false, miniProgressBg: true, miniProgressRing: false, miniCoverShape: 'default', miniBorderShape: 'default', miniStyle: 'capsule' },
   };
+  const I18N = {
+    ru: {
+      rail: { home: 'Главная', player: 'Плеер', search: 'Поиск', library: 'Медиатека', settings: 'Настройки' },
+      searchPh: 'Что включить?',
+      libTabs: { all: 'Все', playlists: 'Плейлисты', albums: 'Альбомы', artists: 'Исполнители' },
+      groups: { 'sg-app': 'Приложение', 'sg-ui': 'Интерфейс' },
+      panes: {
+        general: 'Общее', audio: 'Аудио', storage: 'Хранилище', integrations: 'Интеграции',
+        proxy: 'Прокси', keybinds: 'Клавиши', about: 'О приложении', look: 'Вид',
+        player: 'Плеер', miniplayer: 'Мини плеер', overlay: 'Оверлей', custom: 'Кастом',
+      },
+    },
+    en: {
+      rail: { home: 'Home', player: 'Player', search: 'Search', library: 'Library', settings: 'Settings' },
+      searchPh: 'What to play?',
+      libTabs: { all: 'All', playlists: 'Playlists', albums: 'Albums', artists: 'Artists' },
+      groups: { 'sg-app': 'Application', 'sg-ui': 'Interface' },
+      panes: {
+        general: 'General', audio: 'Audio', storage: 'Storage', integrations: 'Integrations',
+        proxy: 'Proxy', keybinds: 'Keybinds', about: 'About', look: 'Appearance',
+        player: 'Player', miniplayer: 'Mini Player', overlay: 'Overlay', custom: 'Custom',
+      },
+    },
+  };
+  const SETTINGS_TITLES = I18N.ru.panes;
 
   const deckA = $('audio');
   const deckB = $('audio-b');
@@ -74,6 +97,9 @@
     activeLyricText: '',
     pendingAddTrack: null,
     plModalMode: null,
+    plModalTab: 'create',
+    plModalCoverPath: '',
+    activeSettingsPane: 'general',
     waveEngine: null,
     seekScrubbing: false,
     seekBarsCache: new Map(),
@@ -178,6 +204,12 @@
     root.setAttribute('data-tabs-style', cfg.tabsStyle || 'compact');
     root.setAttribute('data-win-buttons', cfg.windowButtons || 'auto');
     root.setAttribute('data-mini-style', cfg.miniStyle || 'capsule');
+    root.setAttribute('data-mini-bg', cfg.miniBg || 'default');
+    root.setAttribute('data-mini-prog-line', String(cfg.miniProgressLine !== false));
+    root.setAttribute('data-mini-prog-bg', String(Boolean(cfg.miniProgressBg)));
+    root.setAttribute('data-mini-prog-ring', String(Boolean(cfg.miniProgressRing)));
+    root.setAttribute('data-mini-cover', cfg.miniCoverShape || 'default');
+    root.setAttribute('data-mini-border', cfg.miniBorderShape || 'default');
     root.setAttribute('data-show-platforms', String(cfg.showPlatforms !== false));
 
     if (theme?.colors) {
@@ -204,8 +236,10 @@
     root.style.setProperty('--shell-blur', `${cfg.glassBlur ?? 22}px`);
     root.style.setProperty('--shell-alpha', String((cfg.glassOpacity ?? 82) / 100));
 
-    // UI Scale
-    const scalePct = Number(cfg.scaleWindowed) || 100;
+    // UI Scale (Windowed + Fullscreen / Maximized)
+    const isMax = window.innerWidth >= (window.screen.availWidth - 20) && window.innerHeight >= (window.screen.availHeight - 48);
+    const fsScale = cfg.scaleFullscreen && cfg.scaleFullscreen !== 'auto' ? Number(cfg.scaleFullscreen) : null;
+    const scalePct = (isMax && fsScale) ? fsScale : (Number(cfg.scaleWindowed) || 100);
     document.body.style.zoom = scalePct === 100 ? '' : `${scalePct}%`;
 
     // Custom Wallpaper
@@ -226,10 +260,18 @@
     // Custom CSS
     $('custom-css-slot').textContent = cfg.customCss || '';
 
-    // Full-player cover mode
-    $('full-player').setAttribute('data-fp-mode', cfg.fpMode || 'standard');
+    // Full-player modes, background & karaoke appearance
+    const fpEl = $('full-player');
+    fpEl.setAttribute('data-fp-mode', cfg.fpMode || 'standard');
+    fpEl.setAttribute('data-fp-bg', cfg.fpBgMode || 'blur');
+    fpEl.setAttribute('data-fp-view', cfg.fpViewMode || 'both');
+    fpEl.setAttribute('data-ly-style', cfg.lyricsTextStyle || 'blur');
+    fpEl.setAttribute('data-ly-anim', cfg.lyricsAnimStyle || 'default');
+    fpEl.setAttribute('data-ly-size', cfg.lyricsFontSize || 'md');
     const modeObj = FP_MODES.find((m) => m.id === (cfg.fpMode || 'standard')) || FP_MODES[0];
     $('btn-fp-mode').textContent = modeObj.label;
+    const bgObj = FP_BG_MODES.find((m) => m.id === (cfg.fpBgMode || 'blur')) || FP_BG_MODES[0];
+    $('btn-fp-bg').textContent = `Фон: ${bgObj.label}`;
 
     // Window buttons preview inside Settings
     const wfDots = $('wf-win-dots');
@@ -239,9 +281,43 @@
         : `<span style="font-size:11px;opacity:.6">—</span><span style="font-size:11px;opacity:.6">□</span><span style="font-size:11px;opacity:.6">×</span>`;
     }
 
+    applyLanguage(cfg.language || 'ru');
     renderThemeCards();
     renderFontsAndSeekStyles();
     syncSettingsControls();
+    if (st.waveEngine) setTimeout(() => st.waveEngine?.resize(), 70);
+  }
+
+  function applyLanguage(lang) {
+    const dict = I18N[lang] || I18N.ru;
+    document.documentElement.lang = lang === 'en' ? 'en' : 'ru';
+    const setRail = (sel, txt) => {
+      const btn = document.querySelector(sel);
+      if (!btn) return;
+      const lbl = btn.querySelector('.rail-label');
+      if (lbl) lbl.textContent = txt;
+    };
+    setRail('.rail-btn[data-view="home"]', dict.rail.home);
+    setRail('.rail-btn[data-view="player"]', dict.rail.player);
+    setRail('#rail-search-btn', dict.rail.search);
+    setRail('.rail-btn[data-view="library"]', dict.rail.library);
+    setRail('#rail-settings-btn', dict.rail.settings);
+    if ($('top-search-input')) $('top-search-input').placeholder = dict.searchPh;
+    if ($('win-search-input')) $('win-search-input').placeholder = dict.searchPh;
+    qsa('#lib-inline-tabs .lib-inline-tab').forEach((b) => {
+      if (dict.libTabs[b.dataset.ltab]) b.textContent = dict.libTabs[b.dataset.ltab];
+    });
+    qsa('[data-i18n]').forEach((el) => {
+      const k = el.dataset.i18n;
+      if (dict.groups[k]) el.textContent = dict.groups[k];
+    });
+    qsa('#settings-nav .snav-btn').forEach((b) => {
+      const sp = b.querySelector('span');
+      if (sp && dict.panes[b.dataset.spane]) sp.textContent = dict.panes[b.dataset.spane];
+    });
+    if ($('settings-pane-title')) {
+      $('settings-pane-title').textContent = dict.panes[st.activeSettingsPane] || SETTINGS_TITLES[st.activeSettingsPane] || 'Настройки';
+    }
   }
 
   function renderThemeCards() {
@@ -312,11 +388,28 @@
     qsa('#font-weight-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fw === String(cfg.fontWeight)));
     qsa('#win-buttons-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wbtn === cfg.windowButtons));
     qsa('#scale-win-grid .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.scale) === Number(cfg.scaleWindowed)));
+    qsa('#scale-fs-grid .seg-btn').forEach((b) => b.classList.toggle('active', String(b.dataset.scalefs) === String(cfg.scaleFullscreen || 'auto')));
     qsa('#tabs-pos-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.tpos === cfg.tabsPosition));
     qsa('#tabs-style-grid .tab-style-card').forEach((b) => b.classList.toggle('active', b.dataset.tstyle === cfg.tabsStyle));
     qsa('#search-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.smode === cfg.searchMode));
     qsa('#fp-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fpmode === cfg.fpMode));
+    qsa('#fp-bg-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fpbg === (cfg.fpBgMode || 'blur')));
+    qsa('#set-ly-style .seg-btn, #ly-pop-style .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lys === (cfg.lyricsTextStyle || 'blur')));
+    qsa('#set-ly-anim .seg-btn, #ly-pop-anim .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lya === (cfg.lyricsAnimStyle || 'default')));
+    qsa('#set-ly-size .seg-btn, #ly-pop-size .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lysz === (cfg.lyricsFontSize || 'md')));
+    qsa('#ly-pop-view .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fpv === (cfg.fpViewMode || 'both')));
+    qsa('#mini-preset-grid .mini-preset-card').forEach((b) => b.classList.toggle('active', b.dataset.mpreset === (cfg.miniPreset || 'full')));
+    qsa('#mini-bg-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mbg === (cfg.miniBg || 'default')));
+    qsa('#mini-prog-grid .seg-btn').forEach((b) => {
+      const m = b.dataset.mprog;
+      const on = m === 'line' ? cfg.miniProgressLine !== false : (m === 'bg' ? Boolean(cfg.miniProgressBg) : Boolean(cfg.miniProgressRing));
+      b.classList.toggle('active', on);
+    });
+    qsa('#mini-cover-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mcov === (cfg.miniCoverShape || 'default')));
+    qsa('#mini-border-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mbord === (cfg.miniBorderShape || 'default')));
     qsa('#mini-style-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mstyle === cfg.miniStyle));
+    qsa('#audio-quality-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.aq === (cfg.audioQuality || 'high')));
+    qsa('#cache-max-grid .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.cmax) === Number(cfg.cacheMaxGb ?? 2)));
     qsa('#api-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.apimode === cfg.apiMode));
     qsa('#set-lang-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lang === cfg.language));
     qsa('#set-addpos-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.addpos === cfg.playlistAddPosition));
@@ -328,6 +421,8 @@
     $('sw-visualizer').classList.toggle('on', cfg.fpVisualizer !== false);
     $('sw-crossfade').classList.toggle('on', Boolean(fx.crossfade));
     $('sw-normalization').classList.toggle('on', Boolean(fx.normalization));
+    $('sw-autocache-listened').classList.toggle('on', Boolean(cfg.autoCacheListened));
+    $('sw-autocache-liked').classList.toggle('on', Boolean(cfg.autoCacheLiked));
     $('sw-discord').classList.toggle('on', Boolean(cfg.discordEnabled));
     $('sw-overlay').classList.toggle('on', Boolean(cfg.overlay?.enabled));
 
@@ -345,6 +440,13 @@
     bindRange('range-ov-opacity', 'fill-ov-opacity', 'val-ov-opacity', Math.round((cfg.overlay?.opacity ?? 0.88) * 100), '%');
     bindRange('range-wp-blur', 'fill-wp-blur', 'val-wp-blur', cfg.wallpaperBlur ?? 12, 'px');
     bindRange('range-wp-opacity', 'fill-wp-opacity', 'val-wp-opacity', cfg.wallpaperOpacity ?? 32, '%');
+    const lyOff = Number(cfg.lyricsOffsetMs) || 0;
+    const lyOffEl = $('range-ly-offset');
+    if (lyOffEl) {
+      lyOffEl.value = lyOff;
+      if ($('val-ly-offset')) $('val-ly-offset').textContent = `${lyOff > 0 ? '+' : ''}${lyOff} мс`;
+      setSliderFill(lyOffEl, $('fill-ly-offset'));
+    }
 
     // Hotkey labels
     const hk = cfg.hotkeys || {};
@@ -367,7 +469,8 @@
   // ===== GREETING & WAVE =====
   function updateHeroGreeting() {
     const h = new Date().getHours();
-    const moodId = NexoryStore.get().waveMood || 'default';
+    const cfg = NexoryStore.get();
+    const moodId = cfg.waveMood || 'default';
     const mood = (DotifyWaveEngine.MOODS || []).find((m) => m.id === moodId) || { label: 'Мой вкус' };
     let line1 = 'Музыкальный поток', line2 = 'для тебя';
     if (h >= 0 && h < 6) { line1 = 'Тихие песни'; line2 = 'для ночи'; }
@@ -375,16 +478,24 @@
     else if (h < 18) { line1 = 'Твой саундтрек'; line2 = 'на день'; }
     else { line1 = 'Вечерние треки'; line2 = 'после дел'; }
     $('hero-greeting').innerHTML = `${line1}<br /><span class="muted-word">${line2}</span>`;
-    $('hero-mood-sub').textContent = `${mood.label} ›`;
+    const extras = [];
+    if (cfg.waveLanguage === 'russian') extras.push('Русские');
+    else if (cfg.waveLanguage === 'not-russian') extras.push('Зарубежные');
+    if (cfg.waveDiversity === 'favorite') extras.push('Знакомое');
+    else if (cfg.waveDiversity === 'discover') extras.push('Новое');
+    $('hero-mood-sub').textContent = `${mood.label}${extras.length ? ` · ${extras.join(', ')}` : ''} ›`;
   }
 
   function renderMoodModal() {
-    const active = NexoryStore.get().waveMood || 'default';
+    const cfg = NexoryStore.get();
+    const active = cfg.waveMood || 'default';
     $('wave-mood-grid').innerHTML = DotifyWaveEngine.MOODS.map((m) => `
       <button class="mood-btn ${m.id === active ? 'active' : ''}" data-mood="${m.id}">
         <span class="mood-dot" style="background:${m.tint}"></span>
         <span>${escHtml(m.label)}</span>
       </button>`).join('');
+    qsa('#wave-lang-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wlang === (cfg.waveLanguage || 'any')));
+    qsa('#wave-div-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wdiv === (cfg.waveDiversity || 'default')));
   }
 
   async function startMyWave(forceNew = false) {
@@ -418,6 +529,7 @@
   // ===== VIEWS & NAVIGATION =====
   function switchView(name) {
     st.view = name;
+    document.body.classList.toggle('view-is-player', name === 'player');
     qsa('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
     qsa('.rail-btn[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
     $('rail-home-ico').className = name === 'home' ? 'ico ico-home-bold' : 'ico ico-home';
@@ -706,7 +818,7 @@
       for (const pl of pls) {
         cards.push(`
           <div class="lib-card" data-open-pl="${escHtml(pl.id)}">
-            ${libCollageHtml(pl.tracks)}
+            ${libCollageHtml(pl.tracks, pl.cover)}
             <div class="lib-card-title">${escHtml(pl.name)}</div>
             <div class="lib-card-sub">Плейлист</div>
             <div class="lib-card-count">${(pl.tracks || []).length} треков</div>
@@ -768,7 +880,8 @@
     }
   }
 
-  function libCollageHtml(tracks) {
+  function libCollageHtml(tracks, customCover = null) {
+    if (customCover) return `<div class="lib-card-art"><img src="${escHtml(customCover)}" loading="lazy" alt="" onerror="this.src='${FALLBACK_ART}'" /></div>`;
     const covers = [];
     for (const t of tracks || []) {
       if (t.cover && !covers.includes(t.cover)) covers.push(t.cover);
@@ -805,6 +918,7 @@
       const pl = (cfg.playlists || []).find((p) => p.id === d.id);
       if (!pl) { st.detail = null; renderLibrary(); return; }
       d.title = pl.name;
+      d.cover = pl.cover || null;
       d.tracks = pl.tracks || [];
     }
 
@@ -869,6 +983,9 @@
       await AudioFX.crossfadeTo(playableUrl, autoplay);
       syncDiscord(true);
       pushOverlay(true);
+      if (NexoryStore.get().autoCacheListened && track.source !== 'local' && !isCached(track)) {
+        cacheTrackOffline(track, true);
+      }
     } catch (e) {
       toast(e.message || 'Не удалось воспроизвести трек');
     } finally {
@@ -890,6 +1007,7 @@
     const artist = track?.artist || '—';
 
     $('dock-cover-img').src = cover;
+    if ($('dock-bg-cover')) $('dock-bg-cover').style.backgroundImage = `url("${cover}")`;
     $('dock-title').textContent = title;
     $('dock-artist').textContent = artist;
 
@@ -983,14 +1101,25 @@
     const likes = exists ? cfg.likes.filter((x) => trackKey(x) !== k) : [track, ...(cfg.likes || [])];
     NexoryStore.patch({ likes });
     toast(exists ? 'Убрано из любимых' : 'Добавлено в любимые');
+    if (!exists && cfg.autoCacheLiked && track.source !== 'local' && !isCached(track)) {
+      cacheTrackOffline(track, true);
+    }
     syncLikeButtons();
     refreshActiveHighlights();
   }
 
-  async function cacheTrackOffline(track) {
-    if (!track || track.source === 'local') return toast('Локальный файл уже на компьютере');
-    if (isCached(track)) return toast('Трек уже в офлайн-кэше');
-    toast('Сохраняем в офлайн-кэш...');
+  async function cacheTrackOffline(track, silent = false) {
+    if (!track || track.source === 'local') { if (!silent) toast('Локальный файл уже на компьютере'); return; }
+    if (isCached(track)) { if (!silent) toast('Трек уже в офлайн-кэше'); return; }
+    if (silent) {
+      const limitGb = Number(NexoryStore.get().cacheMaxGb ?? 2);
+      if (limitGb > 0) {
+        const stats = await NexoryDesktop.getStorageStats().catch(() => null);
+        if (stats && stats.cacheBytes >= limitGb * 1073741824) return;
+      }
+    } else {
+      toast('Сохраняем в офлайн-кэш...');
+    }
     try {
       const { url } = await NexoryApi.resolveDirectUrl(track);
       await NexoryDesktop.cacheTrack({
@@ -1004,10 +1133,10 @@
         source: track.source || 'yandex',
       });
       await NexoryStore.refreshLocalData();
-      toast('Сохранено в «Скачанные»');
+      if (!silent) toast('Сохранено в «Скачанные»');
       if (st.view === 'library') renderLibrary();
     } catch (e) {
-      toast(`Не удалось сохранить: ${e.message || e}`);
+      if (!silent) toast(`Не удалось сохранить: ${e.message || e}`);
     }
   }
 
@@ -1104,10 +1233,15 @@
   function openFullPlayer(withLyrics = null) {
     st.fpOpen = true;
     $('full-player').classList.add('open');
+    const viewMode = NexoryStore.get().fpViewMode || 'both';
     if (withLyrics !== null) {
       st.lyricsOpen = withLyrics;
       $('full-player').classList.toggle('lyrics-on', st.lyricsOpen);
       $('btn-fp-lyrics').classList.toggle('active', st.lyricsOpen);
+    } else if (viewMode === 'lyrics') {
+      st.lyricsOpen = true;
+      $('full-player').classList.add('lyrics-on');
+      $('btn-fp-lyrics').classList.add('active');
     }
     if (st.lyricsOpen) loadLyricsForCurrent();
   }
@@ -1115,6 +1249,7 @@
   function closeFullPlayer() {
     st.fpOpen = false;
     $('full-player').classList.remove('open');
+    $('lyrics-ctx-popover')?.classList.remove('open');
   }
 
   async function loadLyricsForCurrent() {
@@ -1152,7 +1287,8 @@
 
   function syncLyricsHighlight() {
     if (!st.activeLyrics?.synced?.length) return;
-    const t = activeAudio().currentTime + 0.14;
+    const offsetSec = (Number(NexoryStore.get().lyricsOffsetMs) || 0) / 1000;
+    const t = activeAudio().currentTime + 0.14 + offsetSec;
     const lines = st.activeLyrics.synced;
     let idx = -1;
     for (let i = 0; i < lines.length; i++) {
@@ -1177,18 +1313,19 @@
   }
 
   // ===== 7 SEEKBAR STYLES + LIVE FFT ANALYSER (DRAWN ON BOTH MAIN PLAYER & FULL PLAYER) =====
-  function getWaveformSeed(key) {
-    if (st.seekBarsCache.has(key)) return st.seekBarsCache.get(key);
+  function getWaveformSeed(key, count = 48) {
+    const ck = `${key}:${count}`;
+    if (st.seekBarsCache.has(ck)) return st.seekBarsCache.get(ck);
     let h = 2166136261;
     for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 16777619); }
     const bars = [];
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < count; i++) {
       h = Math.imul(h ^ (h >>> 15), 2246822519);
       const r = ((h >>> 0) % 1000) / 1000;
-      const env = Math.sin(((i + 0.5) / 48) * Math.PI);
+      const env = Math.sin(((i + 0.5) / count) * Math.PI);
       bars.push(0.22 + (0.28 + 0.5 * env) * r);
     }
-    st.seekBarsCache.set(key, bars);
+    st.seekBarsCache.set(ck, bars);
     return bars;
   }
 
@@ -1244,10 +1381,11 @@
       }
       ctx.stroke();
     } else if (style === 'waveform' || style === 'live') {
-      const seedBars = getWaveformSeed(trackKey(currentTrack()) || 'nexory');
+      const count = Math.min(96, Math.max(44, Math.round(w / 7.5)));
+      const seedBars = getWaveformSeed(trackKey(currentTrack()) || 'nexory', count);
       const liveFft = (style === 'live' && playing && cfg.fpVisualizer !== false) ? AudioFX.getFrequencyBars(seedBars.length) : null;
       const gap = w / seedBars.length;
-      const bw = Math.max(2, gap * 0.52);
+      const bw = Math.min(3.2, Math.max(2, gap * 0.48));
       for (let i = 0; i < seedBars.length; i++) {
         const x = i * gap + (gap - bw) / 2;
         const amp = liveFft ? Math.max(0.18, liveFft[i] * 0.85 + seedBars[i] * 0.25) : seedBars[i];
@@ -1323,8 +1461,9 @@
     };
   }
 
-  // ===== SETTINGS OVERLAY & STORAGE / AUDIO DEVICES / INTEGRATIONS =====
+  // ===== 1:1 3D SETTINGS DRAWER OVERLAY & STORAGE / AUDIO DEVICES / INTEGRATIONS =====
   async function openSettingsOverlay(pane = null) {
+    document.body.classList.add('settings-open');
     $('settings-overlay').classList.add('open');
     if (pane) selectSettingsPane(pane);
     loadSettingsInputs();
@@ -1335,14 +1474,17 @@
   }
 
   function closeSettingsOverlay() {
+    document.body.classList.remove('settings-open');
     $('settings-overlay').classList.remove('open');
     st.recordingHotkey = null;
   }
 
   function selectSettingsPane(pane) {
+    st.activeSettingsPane = pane;
     qsa('#settings-nav .snav-btn').forEach((b) => b.classList.toggle('active', b.dataset.spane === pane));
     qsa('#settings-content .spane').forEach((p) => p.classList.toggle('active', p.id === `spane-${pane}`));
-    $('settings-pane-title').textContent = SETTINGS_TITLES[pane] || 'Настройки';
+    const dict = I18N[NexoryStore.get().language || 'ru'] || I18N.ru;
+    $('settings-pane-title').textContent = dict.panes[pane] || SETTINGS_TITLES[pane] || 'Настройки';
     if (pane === 'storage') refreshStorageUI();
     if (pane === 'audio') refreshAudioDevicesUI();
   }
@@ -1491,6 +1633,8 @@
       const cur = el.currentTime || 0;
       const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
       $('dock-progress-fill').style.width = `${pct}%`;
+      if ($('dock-bg-prog')) $('dock-bg-prog').style.width = `${pct}%`;
+      if ($('dock-ring-fill')) $('dock-ring-fill').style.strokeDashoffset = String((126 * (1 - pct / 100)).toFixed(2));
       $('mini-progress-fill').style.width = `${pct}%`;
       $('fp-cur-time').textContent = fmtTime(cur);
       $('fp-dur-time').textContent = fmtTime(dur);
@@ -1513,13 +1657,27 @@
     bindDeckEvents(deckA);
     bindDeckEvents(deckB);
 
-    // Window focus tracking for resource saver
+    // Window focus & resize tracking (resource saver + fullscreen scale)
     window.addEventListener('focus', () => { st.winFocused = true; });
     window.addEventListener('blur', () => { st.winFocused = false; });
+    let resizeScaleTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeScaleTimer);
+      resizeScaleTimer = setTimeout(() => {
+        const cfg = NexoryStore.get();
+        const isMax = window.innerWidth >= (window.screen.availWidth - 20) && window.innerHeight >= (window.screen.availHeight - 48);
+        const fsScale = cfg.scaleFullscreen && cfg.scaleFullscreen !== 'auto' ? Number(cfg.scaleFullscreen) : null;
+        const scalePct = (isMax && fsScale) ? fsScale : (Number(cfg.scaleWindowed) || 100);
+        document.body.style.zoom = scalePct === 100 ? '' : `${scalePct}%`;
+      }, 120);
+    });
 
-    // Close context menu on outside click
+    // Close context menu & lyrics popover on outside click
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#ctx-menu')) $('ctx-menu').classList.remove('open');
+      if (!e.target.closest('#lyrics-ctx-popover') && $('lyrics-ctx-popover')?.classList.contains('open')) {
+        $('lyrics-ctx-popover').classList.remove('open');
+      }
     });
 
     // Window controls & drag
@@ -1587,7 +1745,7 @@
       };
     }
 
-    // Wave Mood Modal
+    // Wave Mood + Language + Diversity Modal
     $('wave-mood-grid').onclick = (e) => {
       const b = e.target.closest('[data-mood]');
       if (!b) return;
@@ -1596,6 +1754,22 @@
       updateHeroGreeting();
       renderMoodModal();
       closeModal('modal-wave');
+      if (st.isWaveQueue) startMyWave(true);
+    };
+    $('wave-lang-grid').onclick = (e) => {
+      const b = e.target.closest('[data-wlang]');
+      if (!b) return;
+      NexoryStore.patch({ waveLanguage: b.dataset.wlang });
+      updateHeroGreeting();
+      renderMoodModal();
+      if (st.isWaveQueue) startMyWave(true);
+    };
+    $('wave-div-grid').onclick = (e) => {
+      const b = e.target.closest('[data-wdiv]');
+      if (!b) return;
+      NexoryStore.patch({ waveDiversity: b.dataset.wdiv });
+      updateHeroGreeting();
+      renderMoodModal();
       if (st.isWaveQueue) startMyWave(true);
     };
 
@@ -1806,18 +1980,112 @@
       toast(`Сортировка: ${st.libSort === 'alpha' ? 'А–Я' : (st.libSort === 'count' ? 'По трекам' : 'Новые')}`);
       renderLibrary();
     };
+    const isPlaylistUrl = (val) => {
+      const s = String(val || '').trim();
+      return /^https?:\/\//i.test(s) || /(?:music\.yandex\.|vk\.com\/(?:music\/playlist|audio_playlist)|music\.vk\.com\/playlist)/i.test(s);
+    };
+
+    const setPlModalTab = (tab) => {
+      st.plModalTab = tab;
+      qsa('#pl-modal-tabs .modal-tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.plmtab === tab));
+      $('pl-modal-pane-create').classList.toggle('hidden', tab !== 'create');
+      $('pl-modal-pane-import').classList.toggle('hidden', tab !== 'import');
+      setTimeout(() => (tab === 'import' ? $('pl-modal-import-url') : $('inp-pl-modal-name'))?.focus(), 40);
+    };
+
+    const setPlCoverPreview = (url) => {
+      st.plModalCoverPath = url || '';
+      const img = $('pl-modal-cover-preview');
+      const ico = $('pl-modal-cover-ico');
+      if (url) {
+        img.src = url;
+        img.classList.remove('hidden');
+        ico.classList.add('hidden');
+      } else {
+        img.src = '';
+        img.classList.add('hidden');
+        ico.classList.remove('hidden');
+      }
+    };
+
+    const runPlaylistImport = async (rawUrl, statusEl, btnEl, modalId) => {
+      const url = String(rawUrl || '').trim();
+      if (!url) return;
+      if (btnEl) btnEl.disabled = true;
+      if (statusEl) { statusEl.style.color = 'var(--text-secondary)'; statusEl.textContent = 'Импортируем плейлист...'; }
+      try {
+        const pl = await NexoryApi.importPlaylist(url);
+        if (!pl?.tracks?.length) throw new Error('Треки не найдены в плейлисте');
+        const saved = {
+          id: pl.id || `pl_${Date.now()}`,
+          name: pl.name || 'Импортированный плейлист',
+          cover: pl.cover || null,
+          tracks: pl.tracks,
+        };
+        NexoryStore.patch({ playlists: [saved, ...(NexoryStore.get().playlists || [])] });
+        if (statusEl) statusEl.textContent = '';
+        $('import-url-input').value = '';
+        $('pl-modal-import-url').value = '';
+        $('inp-pl-modal-name').value = '';
+        $('pl-modal-url-hint').classList.add('hidden');
+        closeModal(modalId);
+        st.detail = { type: 'playlist', id: saved.id, title: saved.name, cover: saved.cover, tracks: saved.tracks };
+        switchView('library');
+        toast(`Импортировано «${saved.name}» (${saved.tracks.length} тр.)`);
+      } catch (e) {
+        if (statusEl) { statusEl.style.color = '#f87171'; statusEl.textContent = e.message || 'Ошибка импорта'; }
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    };
+
     $('btn-lib-add-pl').onclick = () => {
       st.plModalMode = 'create';
       $('modal-pl-name-title').textContent = 'Новый плейлист';
+      $('pl-modal-tabs').classList.remove('hidden');
       $('inp-pl-modal-name').value = '';
+      $('pl-modal-import-url').value = '';
+      $('pl-modal-url-hint').classList.add('hidden');
+      $('pl-modal-create-status').textContent = '';
+      $('pl-modal-import-status').textContent = '';
+      $('btn-pl-modal-ok').textContent = 'Создать';
+      setPlCoverPreview('');
+      setPlModalTab('create');
       openModal('modal-pl-name');
-      setTimeout(() => $('inp-pl-modal-name').focus(), 40);
     };
+    $('pl-modal-tabs').onclick = (e) => {
+      const b = e.target.closest('[data-plmtab]');
+      if (b) setPlModalTab(b.dataset.plmtab);
+    };
+    $('btn-pl-pick-cover').onclick = async () => {
+      const p = await NexoryDesktop.pickCustomFile('Обложка плейлиста', ['png', 'jpg', 'jpeg', 'webp']).catch(() => null);
+      if (!p) return;
+      const url = await NexoryDesktop.getAssetUrl(p).catch(() => '');
+      if (url) setPlCoverPreview(url);
+    };
+    $('inp-pl-modal-name').oninput = (e) => {
+      const isUrl = st.plModalMode === 'create' && isPlaylistUrl(e.target.value);
+      $('pl-modal-url-hint').classList.toggle('hidden', !isUrl);
+      $('btn-pl-modal-ok').textContent = isUrl ? 'Импортировать' : (st.plModalMode === 'rename' ? 'Сохранить' : 'Создать');
+      $('pl-modal-create-status').textContent = '';
+    };
+    $('inp-pl-modal-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-pl-modal-ok').click();
+    });
+    $('pl-modal-import-url').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-pl-modal-import').click();
+    });
+    $('btn-pl-modal-import').onclick = () => runPlaylistImport($('pl-modal-import-url').value, $('pl-modal-import-status'), $('btn-pl-modal-import'), 'modal-pl-name');
+
     $('btn-lib-add-local').onclick = () => {
       st.detail = { type: 'offline', title: 'Скачанные', tracks: openOfflineTracksList() };
       renderLibraryDetail();
     };
-    $('btn-lib-import-modal').onclick = () => openModal('modal-import');
+    $('btn-lib-import-modal').onclick = () => {
+      $('import-status').textContent = '';
+      openModal('modal-import');
+      setTimeout(() => $('import-url-input')?.focus(), 40);
+    };
 
     $('lib-grid').onclick = (e) => {
       const builtin = e.target.closest('[data-open-builtin]');
@@ -1833,7 +2101,7 @@
       const plEl = e.target.closest('[data-open-pl]');
       if (plEl) {
         const pl = (NexoryStore.get().playlists || []).find((p) => p.id === plEl.dataset.openPl);
-        if (pl) { st.detail = { type: 'playlist', id: pl.id, title: pl.name, tracks: pl.tracks || [] }; renderLibraryDetail(); }
+        if (pl) { st.detail = { type: 'playlist', id: pl.id, title: pl.name, cover: pl.cover || null, tracks: pl.tracks || [] }; renderLibraryDetail(); }
         return;
       }
       const albEl = e.target.closest('[data-open-album]');
@@ -1863,9 +2131,17 @@
         playQueue(st.detail.tracks, Math.floor(Math.random() * st.detail.tracks.length), false, st.detail.title);
       } else if (e.target.closest('#btn-det-rename')) {
         st.plModalMode = 'rename';
-        $('modal-pl-name-title').textContent = 'Переименовать плейлист';
+        $('modal-pl-name-title').textContent = 'Редактировать плейлист';
+        $('pl-modal-tabs').classList.add('hidden');
+        $('pl-modal-pane-create').classList.remove('hidden');
+        $('pl-modal-pane-import').classList.add('hidden');
+        $('pl-modal-url-hint').classList.add('hidden');
+        $('pl-modal-create-status').textContent = '';
+        $('btn-pl-modal-ok').textContent = 'Сохранить';
         $('inp-pl-modal-name').value = st.detail.title;
+        setPlCoverPreview(st.detail.cover || '');
         openModal('modal-pl-name');
+        setTimeout(() => $('inp-pl-modal-name')?.focus(), 40);
       } else if (e.target.closest('#btn-det-delete')) {
         NexoryStore.patch({ playlists: (NexoryStore.get().playlists || []).filter((p) => p.id !== st.detail.id) });
         st.detail = null; renderLibrary(); toast('Плейлист удалён');
@@ -1894,17 +2170,26 @@
       }
     });
 
-    // Playlist Create/Rename & Add-to-Playlist Modals
-    $('btn-pl-modal-ok').onclick = () => {
+    // Playlist Create/Rename & Auto-Import URL + Add-to-Playlist Modals
+    $('btn-pl-modal-ok').onclick = async () => {
       const name = $('inp-pl-modal-name').value.trim();
       if (!name) return;
+      if (st.plModalMode === 'create' && isPlaylistUrl(name)) {
+        await runPlaylistImport(name, $('pl-modal-create-status'), $('btn-pl-modal-ok'), 'modal-pl-name');
+        return;
+      }
       const cfg = NexoryStore.get();
       if (st.plModalMode === 'create') {
-        NexoryStore.patch({ playlists: [{ id: `pl_${Date.now()}`, name, tracks: [] }, ...(cfg.playlists || [])] });
+        const saved = { id: `pl_${Date.now()}`, name, cover: st.plModalCoverPath || null, tracks: [] };
+        NexoryStore.patch({ playlists: [saved, ...(cfg.playlists || [])] });
         toast(`Плейлист «${name}» создан`);
       } else if (st.plModalMode === 'rename' && st.detail?.id) {
-        NexoryStore.patch({ playlists: (cfg.playlists || []).map((p) => (p.id === st.detail.id ? { ...p, name } : p)) });
-        toast('Переименовано');
+        NexoryStore.patch({
+          playlists: (cfg.playlists || []).map((p) => (
+            p.id === st.detail.id ? { ...p, name, cover: st.plModalCoverPath || p.cover || null } : p
+          )),
+        });
+        toast('Плейлист обновлён');
       }
       closeModal('modal-pl-name');
       renderLibrary();
@@ -1933,27 +2218,15 @@
       closeModal('modal-add-pl');
       toast(`Создан плейлист «${name}»`);
     };
+    $('quick-pl-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-quick-pl-create').click();
+    });
 
     // Import URL & JSON Backup
-    $('btn-import-run').onclick = async () => {
-      const url = $('import-url-input').value.trim();
-      if (!url) return;
-      $('import-status').textContent = 'Импортируем...';
-      try {
-        const pl = await NexoryApi.importPlaylist(url);
-        if (!pl?.tracks?.length) throw new Error('Треки не найдены');
-        const saved = { id: pl.id || `pl_${Date.now()}`, name: pl.name || 'Плейлист', tracks: pl.tracks };
-        NexoryStore.patch({ playlists: [saved, ...(NexoryStore.get().playlists || [])] });
-        $('import-url-input').value = '';
-        $('import-status').textContent = '';
-        closeModal('modal-import');
-        st.detail = { type: 'playlist', id: saved.id, title: saved.name, tracks: saved.tracks };
-        switchView('library');
-        toast(`Импортировано ${saved.tracks.length} треков`);
-      } catch (e) {
-        $('import-status').textContent = e.message || 'Ошибка импорта';
-      }
-    };
+    $('btn-import-run').onclick = () => runPlaylistImport($('import-url-input').value, $('import-status'), $('btn-import-run'), 'modal-import');
+    $('import-url-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('btn-import-run').click();
+    });
     const exportJson = () => {
       const cfg = NexoryStore.get();
       const blob = new Blob([JSON.stringify({ likes: cfg.likes, playlists: cfg.playlists, recent: cfg.recent }, null, 2)], { type: 'application/json' });
@@ -2026,6 +2299,8 @@
       fill.classList.add('jump');
       a.currentTime = pct * a.duration;
       fill.style.width = `${pct * 100}%`;
+      if ($('dock-bg-prog')) $('dock-bg-prog').style.width = `${pct * 100}%`;
+      if ($('dock-ring-fill')) $('dock-ring-fill').style.strokeDashoffset = String((126 * (1 - pct)).toFixed(2));
       setTimeout(() => fill.classList.remove('jump'), 270);
     };
     const wireCanvasSeek = (wrapEl) => {
@@ -2061,6 +2336,12 @@
       NexoryStore.patch({ fpMode: next.id });
       applyAppearance();
     };
+    $('btn-fp-bg').onclick = () => {
+      const cur = NexoryStore.get().fpBgMode || 'blur';
+      const next = FP_BG_MODES[(FP_BG_MODES.findIndex((m) => m.id === cur) + 1) % FP_BG_MODES.length];
+      NexoryStore.patch({ fpBgMode: next.id });
+      applyAppearance();
+    };
     $('btn-fp-cache').onclick = () => cacheTrackOffline(currentTrack());
     $('btn-fp-queue').onclick = () => { closeFullPlayer(); switchView('player'); };
     $('fp-lyrics-box').onclick = (e) => {
@@ -2072,6 +2353,52 @@
         a.currentTime = sec;
         if (a.paused) a.play().catch(() => {});
       }
+    };
+    // Right-Click Karaoke Quick Settings Popover (1:1 Dotify, auto-clamped to viewport!)
+    $('fp-lyrics-box').addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const pop = $('lyrics-ctx-popover');
+      syncSettingsControls();
+      pop.classList.add('open');
+      const pw = pop.offsetWidth || 300;
+      const ph = pop.offsetHeight || 460;
+      pop.style.left = `${Math.max(14, Math.min(window.innerWidth - pw - 14, e.clientX))}px`;
+      pop.style.top = `${Math.max(14, Math.min(window.innerHeight - ph - 14, e.clientY))}px`;
+    });
+    $('btn-ly-pop-close').onclick = () => $('lyrics-ctx-popover').classList.remove('open');
+    $('ly-pop-view').onclick = (e) => {
+      const b = e.target.closest('[data-fpv]');
+      if (!b) return;
+      const mode = b.dataset.fpv;
+      NexoryStore.patch({ fpViewMode: mode });
+      if (mode === 'lyrics' || mode === 'both') {
+        st.lyricsOpen = true;
+        $('full-player').classList.add('lyrics-on');
+        $('btn-fp-lyrics').classList.add('active');
+        loadLyricsForCurrent();
+      } else if (mode === 'cover') {
+        st.lyricsOpen = false;
+        $('full-player').classList.remove('lyrics-on');
+        $('btn-fp-lyrics').classList.remove('active');
+      }
+      applyAppearance();
+    };
+    const bindLyStyle = (e) => { const b = e.target.closest('[data-lys]'); if (b) { NexoryStore.patch({ lyricsTextStyle: b.dataset.lys }); applyAppearance(); } };
+    const bindLyAnim = (e) => { const b = e.target.closest('[data-lya]'); if (b) { NexoryStore.patch({ lyricsAnimStyle: b.dataset.lya }); applyAppearance(); } };
+    const bindLySize = (e) => { const b = e.target.closest('[data-lysz]'); if (b) { NexoryStore.patch({ lyricsFontSize: b.dataset.lysz }); applyAppearance(); } };
+    $('ly-pop-style').onclick = bindLyStyle;
+    $('set-ly-style').onclick = bindLyStyle;
+    $('ly-pop-anim').onclick = bindLyAnim;
+    $('set-ly-anim').onclick = bindLyAnim;
+    $('ly-pop-size').onclick = bindLySize;
+    $('set-ly-size').onclick = bindLySize;
+    $('range-ly-offset').oninput = (e) => {
+      const v = Number(e.target.value) || 0;
+      NexoryStore.patch({ lyricsOffsetMs: v });
+      syncSettingsControls();
+      st.activeLyricIdx = -1;
+      syncLyricsHighlight();
     };
 
     // AudioFX Modal
@@ -2143,8 +2470,9 @@
     };
     $('btn-fx-save').onclick = () => { AudioFX.save(); closeModal('modal-fx'); toast('AudioFX сохранён'); };
 
-    // ===== SETTINGS OVERLAY EVENTS =====
+    // ===== 1:1 3D SETTINGS DRAWER EVENTS =====
     $('btn-settings-close').onclick = closeSettingsOverlay;
+    $('threed-click-catcher').onclick = closeSettingsOverlay;
     $('settings-overlay').addEventListener('click', (e) => {
       if (e.target === $('settings-overlay')) closeSettingsOverlay();
     });
@@ -2160,7 +2488,7 @@
     };
 
     // General settings
-    $('set-lang-grid').onclick = (e) => { const b = e.target.closest('[data-lang]'); if (b) { NexoryStore.patch({ language: b.dataset.lang }); syncSettingsControls(); toast('Язык обновлён'); } };
+    $('set-lang-grid').onclick = (e) => { const b = e.target.closest('[data-lang]'); if (b) { NexoryStore.patch({ language: b.dataset.lang }); applyLanguage(b.dataset.lang); syncSettingsControls(); toast(b.dataset.lang === 'en' ? 'Language updated' : 'Язык обновлён'); } };
     $('set-addpos-grid').onclick = (e) => { const b = e.target.closest('[data-addpos]'); if (b) { NexoryStore.patch({ playlistAddPosition: b.dataset.addpos }); syncSettingsControls(); } };
     $('set-saver-grid').onclick = (e) => { const b = e.target.closest('[data-saver]'); if (b) { NexoryStore.patch({ resourceSaver: b.dataset.saver }); syncSettingsControls(); } };
     $('sw-autostart').onclick = async () => {
@@ -2184,6 +2512,13 @@
       AudioFX.save();
       toast(ok ? 'Устройство вывода переключено' : 'Переключение устройства не поддерживается этим выходом');
     };
+    $('audio-quality-grid').onclick = (e) => {
+      const b = e.target.closest('[data-aq]');
+      if (!b) return;
+      NexoryStore.patch({ audioQuality: b.dataset.aq });
+      syncSettingsControls();
+      toast('Качество аудио обновлено (применится к следующему треку)');
+    };
     $('sw-crossfade').onclick = () => {
       const fx = AudioFX.getState();
       AudioFX.setCrossfade(!fx.crossfade, fx.crossfadeSec);
@@ -2200,6 +2535,20 @@
     };
 
     // Storage settings
+    $('sw-autocache-listened').onclick = () => {
+      NexoryStore.patch({ autoCacheListened: !NexoryStore.get().autoCacheListened });
+      syncSettingsControls();
+    };
+    $('sw-autocache-liked').onclick = () => {
+      NexoryStore.patch({ autoCacheLiked: !NexoryStore.get().autoCacheLiked });
+      syncSettingsControls();
+    };
+    $('cache-max-grid').onclick = (e) => {
+      const b = e.target.closest('[data-cmax]');
+      if (!b) return;
+      NexoryStore.patch({ cacheMaxGb: Number(b.dataset.cmax) });
+      syncSettingsControls();
+    };
     $('btn-st-add-files').onclick = () => importLocalFiles('files');
     $('btn-st-add-folder').onclick = () => importLocalFiles('folder');
     $('btn-clear-cache').onclick = async () => {
@@ -2341,6 +2690,7 @@
     $('sw-platforms').onclick = () => { NexoryStore.patch({ showPlatforms: !(NexoryStore.get().showPlatforms !== false) }); applyAppearance(); };
     $('win-buttons-grid').onclick = (e) => { const b = e.target.closest('[data-wbtn]'); if (b) { NexoryStore.patch({ windowButtons: b.dataset.wbtn }); applyAppearance(); } };
     $('scale-win-grid').onclick = (e) => { const b = e.target.closest('[data-scale]'); if (b) { NexoryStore.patch({ scaleWindowed: Number(b.dataset.scale) }); applyAppearance(); } };
+    $('scale-fs-grid').onclick = (e) => { const b = e.target.closest('[data-scalefs]'); if (b) { NexoryStore.patch({ scaleFullscreen: b.dataset.scalefs === 'auto' ? 'auto' : Number(b.dataset.scalefs) }); applyAppearance(); } };
     $('tabs-pos-grid').onclick = (e) => { const b = e.target.closest('[data-tpos]'); if (b) { NexoryStore.patch({ tabsPosition: b.dataset.tpos }); applyAppearance(); } };
     $('tabs-style-grid').onclick = (e) => { const b = e.target.closest('[data-tstyle]'); if (b) { NexoryStore.patch({ tabsStyle: b.dataset.tstyle }); applyAppearance(); } };
     $('search-mode-grid').onclick = (e) => { const b = e.target.closest('[data-smode]'); if (b) { NexoryStore.patch({ searchMode: b.dataset.smode }); syncSettingsControls(); } };
@@ -2348,10 +2698,33 @@
     $('range-glass-blur').oninput = (e) => { NexoryStore.patch({ glassBlur: Number(e.target.value) }); applyAppearance(); };
     $('range-glass-opacity').oninput = (e) => { NexoryStore.patch({ glassOpacity: Number(e.target.value) }); applyAppearance(); };
 
-    // Player & Mini-player settings
+    // Player & 4 Dotify Mini-player Presets settings
     $('fp-mode-grid').onclick = (e) => { const b = e.target.closest('[data-fpmode]'); if (b) { NexoryStore.patch({ fpMode: b.dataset.fpmode }); applyAppearance(); } };
+    $('fp-bg-grid').onclick = (e) => { const b = e.target.closest('[data-fpbg]'); if (b) { NexoryStore.patch({ fpBgMode: b.dataset.fpbg }); applyAppearance(); } };
     $('sw-visualizer').onclick = () => { NexoryStore.patch({ fpVisualizer: !(NexoryStore.get().fpVisualizer !== false) }); syncSettingsControls(); };
     $('seek-styles-grid').onclick = (e) => { const c = e.target.closest('[data-seekstyle]'); if (c) { NexoryStore.patch({ seekStyle: c.dataset.seekstyle }); applyAppearance(); toast('Стиль ползунка обновлён'); } };
+    $('mini-preset-grid').onclick = (e) => {
+      const c = e.target.closest('[data-mpreset]');
+      if (!c) return;
+      const preset = MINI_PRESETS[c.dataset.mpreset];
+      if (!preset) return;
+      NexoryStore.patch(preset);
+      applyAppearance();
+      toast('Пресет мини-плеера применён');
+    };
+    $('mini-bg-grid').onclick = (e) => { const b = e.target.closest('[data-mbg]'); if (b) { NexoryStore.patch({ miniBg: b.dataset.mbg, miniPreset: 'custom' }); applyAppearance(); } };
+    $('mini-prog-grid').onclick = (e) => {
+      const b = e.target.closest('[data-mprog]');
+      if (!b) return;
+      const cfg = NexoryStore.get();
+      const m = b.dataset.mprog;
+      if (m === 'line') NexoryStore.patch({ miniProgressLine: !(cfg.miniProgressLine !== false), miniPreset: 'custom' });
+      else if (m === 'bg') NexoryStore.patch({ miniProgressBg: !cfg.miniProgressBg, miniPreset: 'custom' });
+      else if (m === 'ring') NexoryStore.patch({ miniProgressRing: !cfg.miniProgressRing, miniPreset: 'custom' });
+      applyAppearance();
+    };
+    $('mini-cover-grid').onclick = (e) => { const b = e.target.closest('[data-mcov]'); if (b) { NexoryStore.patch({ miniCoverShape: b.dataset.mcov, miniPreset: 'custom' }); applyAppearance(); } };
+    $('mini-border-grid').onclick = (e) => { const b = e.target.closest('[data-mbord]'); if (b) { NexoryStore.patch({ miniBorderShape: b.dataset.mbord, miniPreset: 'custom' }); applyAppearance(); } };
     $('mini-style-grid').onclick = (e) => { const b = e.target.closest('[data-mstyle]'); if (b) { NexoryStore.patch({ miniStyle: b.dataset.mstyle }); applyAppearance(); } };
 
     // Overlay settings
@@ -2445,6 +2818,7 @@
         closeSettingsOverlay();
         qsa('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
         $('ctx-menu').classList.remove('open');
+        $('lyrics-ctx-popover')?.classList.remove('open');
         closeFullPlayer();
         return;
       }
