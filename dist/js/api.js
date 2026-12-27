@@ -1,99 +1,190 @@
 // ===== SQLITE-BACKED STORE (ZERO HARDCODED SECRETS) =====
 const NexoryStore = (() => {
   const LEGACY_KEY = 'nexory_desktop_v1';
+  const DEDICATED_KV_KEYS = [
+    'likes',
+    'recent',
+    'playlists',
+    'searchHistory',
+    'dislikes',
+    'folders',
+    'customThemes',
+    'customPresets',
+    'trackSettings',
+    'lastSession',
+  ];
+  const TRANSIENT_KEYS = ['localTracks', 'localFolders', 'cachedTracks'];
+
+  const DEFAULT_KEYBINDS = {
+    playPause: 'MediaPlayPause',
+    next: 'MediaTrackNext',
+    prev: 'MediaTrackPrevious',
+    seekBackShort: 'Shift+ArrowLeft',
+    seekForwardShort: 'Shift+ArrowRight',
+    seekBack: 'Ctrl+ArrowLeft',
+    seekForward: 'Ctrl+ArrowRight',
+    volumeUp: 'Ctrl+ArrowUp',
+    volumeDown: 'Ctrl+ArrowDown',
+    toggleMute: 'M',
+    toggleShuffle: 'S',
+    cycleRepeat: 'R',
+    like: 'L',
+    openSearch: 'Ctrl+K',
+    startWave: 'W',
+    toggleLyrics: 'Ctrl+L',
+    toggleQueue: 'Ctrl+Q',
+    openSettings: 'Ctrl+Comma',
+    toggleOverlay: 'Ctrl+O',
+    alwaysOnTop: 'Ctrl+T',
+    openFx: 'E',
+  };
+
+  const DEFAULT_CONFIG = {
+    // Sources (user-provided only — never hardcoded)
+    apiMode: 'direct', // direct | auto | gateway
+    gatewayUrl: '',
+    gatewaySecret: '',
+    yandexToken: '',
+    yandexUser: '',
+    vkToken: '',
+    vkUser: '',
+    scClientId: '',
+
+    // General
+    language: 'ru',
+    playlistAddPosition: 'start', // start | end
+    minimizeToTray: true,
+    startupMode: 'disabled', // disabled | track | queue
+    unplugPause: true,
+    resourceSaver: 'background', // off | minimized | background
+
+    // Audio & Queue Behavior
+    waveMood: 'default',
+    waveLanguage: 'any', // any | russian | not-russian
+    waveDiversity: 'default', // default | favorite | discover
+    audioQuality: 'high', // low | medium | high | max
+    gapless: true,
+    ducking: false,
+    queueSimilar: false,
+    queueFollowing: true,
+    autoCacheListened: false,
+    autoCacheLiked: false,
+    cacheMaxGb: 2,
+
+    // Appearance (1:1 Dotify settings)
+    themeGroup: 'amoled',
+    themeMode: 'dark', // dark | light | system
+    adaptcover: false,
+    font: 'YS Text',
+    fontMigratedYs: true,
+    customFontPath: '',
+    customFontName: '',
+    customFonts: [],
+    fontSize: 15,
+    fontWeight: 'auto', // auto | 400 | 500 | 600 | 700
+    rounding: 'medium', // none | small | medium | large
+    showPlatforms: true,
+    windowButtons: 'auto', // auto | windows | macos
+    scaleWindowed: 100, // 75 | 90 | 100 | 110 | 125
+    scaleFullscreen: 'auto', // auto | 75 | 90 | 100 | 110 | 125
+    glassBlur: 22,
+    glassOpacity: 82,
+
+    // Tabs & Search
+    tabsPosition: 'left', // left | right | top | bottom | bottom_full | floating
+    tabsPos: 'left',
+    tabsStyle: 'default', // default | compact | full | circle | floating
+    adaptiveTabs: false,
+    autohide: false,
+    searchMode: 'top', // top | window
+
+    // Player & Visualizer & Lyrics
+    seekStyle: 'classic',
+    fpMode: 'standard', // standard | large | vinyl
+    fpBgMode: 'blur', // blur | glow | dark | animated
+    fpViewMode: 'both', // both | cover | lyrics
+    fpVisualizer: true,
+    coverPosition: 'left', // left | right
+    coverInCover: false,
+    titleAlignment: 'left', // left | center | right
+    showAvatars: true,
+    showNextTrack: true,
+    showQueue: true,
+    queueLayout: 'bottom', // bottom | left | right
+    queueStyle: 'normal', // normal | expanded
+    visPlacement: 'strip', // off | strip | cover | slider
+    visStyle: 'bars', // bars | wave | spectrum | dots | ring
+    lyricsSyncMode: 'words', // words | lines
+    lyricsTextStyle: 'blur', // normal | scale | blur | cinematic | shift
+    lyricsAnimStyle: 'default', // default | wave | bounce | flip3d | blur | float | drift | fade | zoom
+    lyricsFontSize: 'md', // sm | md | lg | xl
+    lyricsOffsetMs: 0,
+
+    // Mini-player
+    miniPreset: 'full', // full | rounded | hybrid | deck
+    miniBg: 'default', // default | cover | color
+    miniProgressLine: true,
+    miniProgressBg: false,
+    miniProgressRing: false,
+    miniCoverShape: 'default', // default | pill
+    miniBorderShape: 'default', // default | pill
+    miniStyle: 'capsule', // capsule | flush | minimal
+    miniPosition: 'bottom', // bottom | top
+
+    // AudioFX metadata
+    fxCustomPresets: [],
+    fxRememberTrack: false,
+
+    // Integrations & System
+    discordEnabled: false,
+    discordClientId: '',
+    proxyUrl: '',
+    keybinds: { ...DEFAULT_KEYBINDS },
+    hotkeys: {
+      ...DEFAULT_KEYBINDS,
+      toggle: 'MediaPlayPause',
+    },
+    overlayMode: 'disabled',
+    overlayPos: 'bottom-right',
+    overlaySize: 100,
+    overlayBorder: 'default',
+    overlayFollow: false,
+    overlay: {
+      enabled: false,
+      mode: 'disabled',
+      position: 'bottom-right',
+      opacity: 0.88,
+      size: 1.0,
+      border: 'default',
+      follow: false,
+      width: 340,
+      height: 64,
+    },
+    wallpaperPath: '',
+    wallpaperBlur: 12,
+    wallpaperOpacity: 32,
+    wallpaperDim: 0,
+    customCss: '',
+  };
 
   function defaultState() {
     return {
-      // Sources (user-provided only — never hardcoded)
-      apiMode: 'direct', // direct | auto | gateway
-      gatewayUrl: '',
-      gatewaySecret: '',
-      yandexToken: '',
-      yandexUser: '',
-      vkToken: '',
-      vkUser: '',
-      scClientId: '',
-
-      // General
-      language: 'ru',
-      playlistAddPosition: 'start', // start | end
-      minimizeToTray: true,
-      resourceSaver: 'background', // off | minimized | background
-
-      // Appearance (1:1 Dotify settings)
-      waveMood: 'default',
-      waveLanguage: 'any', // any | russian | not-russian
-      waveDiversity: 'default', // default | favorite | discover
-      audioQuality: 'high', // low | medium | high | max
-      autoCacheListened: false,
-      autoCacheLiked: false,
-      cacheMaxGb: 2,
-      themeGroup: 'amoled',
-      themeMode: 'dark',
-      font: 'MedeoSans',
-      customFontPath: '',
-      customFontName: '',
-      fontSize: 15,
-      fontWeight: '400', // auto | 400 | 500 | 600 | 700
-      rounding: 'medium', // none | small | medium | large
-      showPlatforms: true,
-      windowButtons: 'auto', // auto | windows | macos
-      scaleWindowed: 100, // 75 | 90 | 100 | 110 | 125
-      scaleFullscreen: 'auto', // auto | 75 | 90 | 100 | 110 | 125
-      glassBlur: 22,
-      glassOpacity: 82,
-
-      // Tabs & Search
-      tabsPosition: 'left', // left | top | bottom | right
-      tabsStyle: 'compact', // compact | full | round | floating
-      searchMode: 'top', // top | window
-      adaptiveTabs: false,
-
-      // Player & Mini-player
-      seekStyle: 'classic',
-      fpMode: 'standard', // standard | large | vinyl
-      fpBgMode: 'blur', // blur | glow | dark | animated
-      fpViewMode: 'both', // both | cover | lyrics
-      fpVisualizer: true,
-      lyricsTextStyle: 'blur', // normal | scale | blur | cinematic | shift
-      lyricsAnimStyle: 'default', // default | fade | flip3d | bounce | float | zoom
-      lyricsFontSize: 'md', // sm | md | lg | xl
-      lyricsOffsetMs: 0,
-      miniPreset: 'full', // full | rounded | hybrid | deck
-      miniBg: 'default', // default | cover | color
-      miniProgressLine: true,
-      miniProgressBg: false,
-      miniProgressRing: false,
-      miniCoverShape: 'default', // default | pill
-      miniBorderShape: 'default', // default | pill
-      miniStyle: 'capsule', // capsule | flush | minimal
-
-      // Integrations & System
-      discordEnabled: false,
-      discordClientId: '',
-      proxyUrl: '',
-      hotkeys: {
-        toggle: 'MediaPlayPause',
-        next: 'MediaTrackNext',
-        prev: 'MediaTrackPrevious',
-      },
-      overlay: {
-        enabled: false,
-        position: 'top-right',
-        opacity: 0.88,
-        width: 340,
-        height: 64,
-      },
-      wallpaperPath: '',
-      wallpaperBlur: 12,
-      wallpaperOpacity: 32,
-      customCss: '',
-
-      // Library data
+      ...DEFAULT_CONFIG,
+      keybinds: { ...DEFAULT_KEYBINDS },
+      hotkeys: { ...DEFAULT_KEYBINDS, toggle: 'MediaPlayPause' },
+      overlay: { ...DEFAULT_CONFIG.overlay },
+      customFonts: [],
+      fxCustomPresets: [],
       likes: [],
       recent: [],
       playlists: [],
       searchHistory: [],
+      dislikes: [],
+      folders: [],
+      customThemes: [],
+      customPresets: [],
+      trackSettings: {},
+      lastSession: null,
       localTracks: [],
       localFolders: [],
       cachedTracks: [],
@@ -104,6 +195,37 @@ const NexoryStore = (() => {
 
   function safeParse(str, fb) {
     try { return JSON.parse(str); } catch { return fb; }
+  }
+
+  function stripNonConfigKeys(obj) {
+    const out = {};
+    for (const [k, v] of Object.entries(obj || {})) {
+      if (!DEDICATED_KV_KEYS.includes(k) && !TRANSIENT_KEYS.includes(k)) {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function normalizeOverlay(cfg) {
+    const base = { ...DEFAULT_CONFIG.overlay };
+    const ov = { ...base, ...(cfg.overlay || {}) };
+    if (cfg.overlayMode && !cfg.overlay?.mode) ov.mode = cfg.overlayMode;
+    if (cfg.overlayPos && !cfg.overlay?.position) ov.position = cfg.overlayPos;
+    if (cfg.overlaySize != null && cfg.overlay?.size == null) {
+      const sz = Number(cfg.overlaySize);
+      ov.size = sz > 3 ? sz / 100 : sz;
+    }
+    if (cfg.overlayBorder && !cfg.overlay?.border) ov.border = cfg.overlayBorder;
+    if (cfg.overlayFollow != null && cfg.overlay?.follow == null) ov.follow = Boolean(cfg.overlayFollow);
+    if (ov.mode === 'disabled' && ov.enabled) ov.mode = 'card';
+    ov.enabled = ov.mode !== 'disabled' && Boolean(ov.enabled);
+    cfg.overlay = ov;
+    cfg.overlayMode = ov.mode;
+    cfg.overlayPos = ov.position;
+    cfg.overlaySize = Math.round((ov.size ?? 1) * 100);
+    cfg.overlayBorder = ov.border;
+    cfg.overlayFollow = Boolean(ov.follow);
   }
 
   async function init() {
@@ -119,11 +241,49 @@ const NexoryStore = (() => {
       ...defaultState(),
       ...(Object.keys(savedCfg).length ? savedCfg : legacy),
     };
-    // Never retain legacy hardcoded secret if empty/unwanted, only user-entered values
-    merged.likes = kv.likes ? safeParse(kv.likes, []) : (Array.isArray(legacy.likes) ? legacy.likes : []);
-    merged.recent = kv.recent ? safeParse(kv.recent, []) : (Array.isArray(legacy.recent) ? legacy.recent : []);
-    merged.playlists = kv.playlists ? safeParse(kv.playlists, []) : (Array.isArray(legacy.playlists) ? legacy.playlists : []);
-    merged.searchHistory = kv.searchHistory ? safeParse(kv.searchHistory, []) : (Array.isArray(legacy.searchHistory) ? legacy.searchHistory : []);
+    // One-time upgrade to Yandex Music's current default font (YS Text) if still on old default MedeoSans
+    let didMigrateFont = false;
+    if (!savedCfg.fontMigratedYs && (!merged.font || merged.font === 'MedeoSans')) {
+      merged.font = 'YS Text';
+      merged.fontMigratedYs = true;
+      didMigrateFont = true;
+    }
+
+    // Sync tabsPos <-> tabsPosition, hotkeys <-> keybinds, overlay fields
+    if (savedCfg.tabsPos && !savedCfg.tabsPosition) merged.tabsPosition = savedCfg.tabsPos;
+    merged.tabsPos = merged.tabsPosition || 'left';
+    merged.hotkeys = {
+      ...DEFAULT_KEYBINDS,
+      ...(merged.keybinds || {}),
+      ...(merged.hotkeys || {}),
+    };
+    if (!merged.hotkeys.playPause && merged.hotkeys.toggle) merged.hotkeys.playPause = merged.hotkeys.toggle;
+    merged.hotkeys.toggle = merged.hotkeys.playPause || merged.hotkeys.toggle || 'MediaPlayPause';
+    merged.keybinds = { ...merged.hotkeys };
+    delete merged.keybinds.toggle;
+    normalizeOverlay(merged);
+
+    // Load each partitioned collection from its own dedicated SQLite kv key
+    const readPartition = (key, fallbackVal) => {
+      if (kv[key] != null) return safeParse(kv[key], fallbackVal);
+      if (savedCfg[key] !== undefined) return savedCfg[key];
+      if (legacy[key] !== undefined) return legacy[key];
+      return fallbackVal;
+    };
+
+    merged.likes = Array.isArray(readPartition('likes', [])) ? readPartition('likes', []) : [];
+    merged.recent = Array.isArray(readPartition('recent', [])) ? readPartition('recent', []) : [];
+    merged.playlists = Array.isArray(readPartition('playlists', [])) ? readPartition('playlists', []) : [];
+    merged.searchHistory = Array.isArray(readPartition('searchHistory', [])) ? readPartition('searchHistory', []) : [];
+    merged.dislikes = Array.isArray(readPartition('dislikes', [])) ? readPartition('dislikes', []) : [];
+    merged.folders = Array.isArray(readPartition('folders', [])) ? readPartition('folders', []) : [];
+    merged.customThemes = Array.isArray(readPartition('customThemes', [])) ? readPartition('customThemes', []) : [];
+    merged.customPresets = Array.isArray(readPartition('customPresets', [])) ? readPartition('customPresets', []) : [];
+    const ts = readPartition('trackSettings', {});
+    merged.trackSettings = ts && typeof ts === 'object' && !Array.isArray(ts) ? ts : {};
+    const ls = readPartition('lastSession', null);
+    merged.lastSession = ls && typeof ls === 'object' ? ls : null;
+
     merged.localTracks = (snap?.localTracks || []).map(mapLocalTrack);
     merged.localFolders = snap?.localFolders || [];
     merged.cachedTracks = snap?.cachedTracks || [];
@@ -132,8 +292,9 @@ const NexoryStore = (() => {
     if (kv.audioFx && window.AudioFX) {
       window.AudioFX.load(safeParse(kv.audioFx, null));
     }
-    // Persist initial migration to SQLite
-    if (!kv.config && Object.keys(legacy).length) {
+    // Persist initial migration / partitioning to SQLite so kv.config stays lean
+    const hadLegacyPartitionInConfig = DEDICATED_KV_KEYS.some((k) => k in savedCfg && kv[k] == null);
+    if ((!kv.config && Object.keys(legacy).length) || didMigrateFont || hadLegacyPartitionInConfig) {
       persistAll();
     }
     return cache;
@@ -157,12 +318,11 @@ const NexoryStore = (() => {
   }
 
   function persistAll() {
-    const { likes, recent, playlists, searchHistory, localTracks, localFolders, cachedTracks, ...cfgOnly } = cache;
+    const cfgOnly = stripNonConfigKeys(cache);
     window.NexoryDesktop.dbSetKv('config', cfgOnly).catch(() => {});
-    window.NexoryDesktop.dbSetKv('likes', likes).catch(() => {});
-    window.NexoryDesktop.dbSetKv('recent', recent).catch(() => {});
-    window.NexoryDesktop.dbSetKv('playlists', playlists).catch(() => {});
-    window.NexoryDesktop.dbSetKv('searchHistory', searchHistory).catch(() => {});
+    for (const key of DEDICATED_KV_KEYS) {
+      window.NexoryDesktop.dbSetKv(key, cache[key]).catch(() => {});
+    }
   }
 
   function get() {
@@ -170,18 +330,40 @@ const NexoryStore = (() => {
   }
 
   function patch(part) {
-    cache = { ...cache, ...part };
-    if ('likes' in part) window.NexoryDesktop.dbSetKv('likes', cache.likes).catch(() => {});
-    if ('recent' in part) window.NexoryDesktop.dbSetKv('recent', cache.recent).catch(() => {});
-    if ('playlists' in part) window.NexoryDesktop.dbSetKv('playlists', cache.playlists).catch(() => {});
-    if ('searchHistory' in part) window.NexoryDesktop.dbSetKv('searchHistory', cache.searchHistory).catch(() => {});
+    const next = { ...cache, ...part };
+    if ('tabsPosition' in part && !('tabsPos' in part)) next.tabsPos = part.tabsPosition;
+    if ('tabsPos' in part && !('tabsPosition' in part)) next.tabsPosition = part.tabsPos;
+    if ('hotkeys' in part) {
+      next.keybinds = { ...DEFAULT_KEYBINDS, ...part.hotkeys };
+      delete next.keybinds.toggle;
+    } else if ('keybinds' in part) {
+      next.hotkeys = { ...DEFAULT_KEYBINDS, ...part.keybinds, toggle: part.keybinds?.playPause || next.hotkeys?.toggle || 'MediaPlayPause' };
+    }
+    if ('overlay' in part) {
+      normalizeOverlay(next);
+    }
+    cache = next;
 
-    const cfgKeys = Object.keys(part).filter((k) => !['likes', 'recent', 'playlists', 'searchHistory', 'localTracks', 'localFolders', 'cachedTracks'].includes(k));
+    for (const key of DEDICATED_KV_KEYS) {
+      if (key in part) {
+        window.NexoryDesktop.dbSetKv(key, cache[key]).catch(() => {});
+      }
+    }
+
+    const cfgKeys = Object.keys(part).filter((k) => !DEDICATED_KV_KEYS.includes(k) && !TRANSIENT_KEYS.includes(k));
     if (cfgKeys.length) {
-      const { likes, recent, playlists, searchHistory, localTracks, localFolders, cachedTracks, ...cfgOnly } = cache;
-      window.NexoryDesktop.dbSetKv('config', cfgOnly).catch(() => {});
+      window.NexoryDesktop.dbSetKv('config', stripNonConfigKeys(cache)).catch(() => {});
     }
     return cache;
+  }
+
+  function addRecent(track) {
+    if (!track) return cache.recent || [];
+    const k = `${track.source || 'yandex'}:${track.id}`;
+    const entry = { ...track, playedAt: Date.now() };
+    const next = [entry, ...(cache.recent || []).filter((x) => `${x.source || 'yandex'}:${x.id}` !== k)].slice(0, 60);
+    patch({ recent: next });
+    return next;
   }
 
   async function refreshLocalData() {
@@ -202,7 +384,17 @@ const NexoryStore = (() => {
     return cache;
   }
 
-  return { init, get, patch, refreshLocalData, mapLocalTrack };
+  return {
+    DEFAULT_CONFIG,
+    DEFAULT_KEYBINDS,
+    init,
+    get,
+    patch,
+    addRecent,
+    persistAll,
+    refreshLocalData,
+    mapLocalTrack,
+  };
 })();
 
 // ===== INDEPENDENT SOURCE ADAPTERS (YANDEX / VK / SOUNDCLOUD / LOCAL) =====
@@ -373,7 +565,50 @@ const NexoryApi = (() => {
         name: a.name || 'Исполнитель',
         cover: ymCover(a),
       }));
-      return { tracks, albums, artists };
+      const playlists = (res.playlists?.results || []).slice(0, 8).map((p) => ({
+        id: String(p.kind ?? p.id ?? ''),
+        kind: String(p.kind ?? p.id ?? ''),
+        ownerUid: String(p.owner?.uid ?? p.uid ?? ''),
+        source: 'yandex',
+        title: p.title || 'Плейлист',
+        artist: p.owner?.name || p.owner?.login || 'Яндекс Музыка',
+        trackCount: Number(p.trackCount || 0),
+        cover: ymCover(p),
+      }));
+      return { tracks, albums, artists, playlists };
+    },
+
+    async getPlaylistTracks(ownerUid, kind) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) throw new Error('Нужен токен Яндекса');
+      const urls = [];
+      if (ownerUid && kind) urls.push(`${YM}/users/${encodeURIComponent(ownerUid)}/playlists/${encodeURIComponent(kind)}?rich-tracks=true`);
+      if (kind) urls.push(`${YM}/playlist/${encodeURIComponent(kind)}?rich-tracks=true`);
+      for (const u of urls) {
+        const r = await req({ url: u, headers: ymHeaders(oauth), timeoutMs: 20000 }).catch(() => null);
+        const pl = r?.json?.result;
+        if (pl?.tracks?.length) {
+          let tracks = pl.tracks.map((row) => {
+            const t = row.track || row;
+            return {
+              id: String(t.id || row.id).split(':')[0],
+              source: 'yandex',
+              title: t.title || 'Трек',
+              artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+              album: t.albums?.[0]?.title || '',
+              cover: ymCover(t),
+              durationMs: t.durationMs || 0,
+            };
+          });
+          tracks = await yandex.enrichCovers(oauth, tracks);
+          return {
+            title: pl.title || 'Плейлист',
+            cover: ymCover(pl) || tracks.find((x) => x.cover)?.cover || null,
+            tracks,
+          };
+        }
+      }
+      return { title: 'Плейлист', cover: null, tracks: [] };
     },
 
     async getAlbumTracks(albumId) {
@@ -451,6 +686,10 @@ const NexoryApi = (() => {
         summer: { mood: 'fun', div: 'discover' },
         niche: { mood: 'all', div: 'discover' },
         iceberg: { mood: 'sad', div: 'discover' },
+        unknown: { mood: 'all', div: 'discover' },
+        workout: { mood: 'active', div: 'default' },
+        study: { mood: 'calm', div: 'favorite' },
+        winter: { mood: 'sad', div: 'favorite' },
       };
       const cfg = moodMap[c.waveMood] || moodMap.default;
       const div = c.waveDiversity && c.waveDiversity !== 'default' ? c.waveDiversity : cfg.div;
@@ -487,6 +726,112 @@ const NexoryApi = (() => {
         durationMs: t.durationMs || 0,
       }));
       return yandex.enrichCovers(oauth, tracks);
+    },
+
+    async fetchNewReleases() {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) return [];
+      try {
+        for (const path of ['/landing3/new-releases', '/new-releases']) {
+          const r = await req({ url: `${YM}${path}`, headers: ymHeaders(oauth), timeoutMs: 12000 }).catch(() => null);
+          const res = r?.json?.result;
+          if (!res) continue;
+          const rawItems = res.newReleases || res.blocks?.[0]?.entities || res.albums || [];
+          const mapped = [];
+          for (const entry of rawItems) {
+            const it = entry?.data?.album || entry?.data?.track || entry?.album || entry?.track || entry;
+            if (!it || !it.id) continue;
+            const isTrack = Boolean(it.durationMs || it.realId);
+            mapped.push({
+              id: String(it.id).split(':')[0],
+              albumId: isTrack ? String(it.albums?.[0]?.id || '') : String(it.id),
+              kind: isTrack ? 'track' : 'album',
+              source: 'yandex',
+              title: it.title || 'Релиз',
+              artist: (it.artists || []).map((a) => a.name).join(', ') || '—',
+              album: isTrack ? (it.albums?.[0]?.title || '') : (it.title || ''),
+              cover: ymCover(it),
+              durationMs: it.durationMs || 0,
+              year: it.year || '',
+            });
+            if (mapped.length >= 20) break;
+          }
+          if (mapped.length) return mapped;
+        }
+      } catch {}
+      return [];
+    },
+
+    async fetchCharts() {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth) return [];
+      try {
+        for (const path of ['/landing3/chart', '/chart']) {
+          const r = await req({ url: `${YM}${path}`, headers: ymHeaders(oauth), timeoutMs: 12000 }).catch(() => null);
+          const res = r?.json?.result;
+          if (!res) continue;
+          const list = res.chart?.tracks || res.tracks || res.blocks?.[0]?.entities || [];
+          const tracks = [];
+          for (let i = 0; i < list.length; i++) {
+            const row = list[i];
+            const t = row?.track || row?.data?.track || row;
+            if (!t || !t.id) continue;
+            tracks.push({
+              id: String(t.id).split(':')[0],
+              source: 'yandex',
+              title: t.title || 'Трек',
+              artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+              album: t.albums?.[0]?.title || '',
+              cover: ymCover(t),
+              durationMs: t.durationMs || 0,
+              chartRank: Number(row?.chart?.position || row?.position || (tracks.length + 1)),
+            });
+            if (tracks.length >= 25) break;
+          }
+          if (tracks.length) return yandex.enrichCovers(oauth, tracks);
+        }
+      } catch {}
+      return [];
+    },
+
+    async fetchWaveByTrack(track) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      if (!oauth || !track?.id) return [];
+      try {
+        const cleanId = String(track.id).split(':')[0];
+        const r = await req({
+          url: `${YM}/rotor/session/new`,
+          method: 'POST',
+          headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seeds: [`track:${cleanId}`],
+            includeTracksInResponse: true,
+            includeWaveModel: true,
+            interactive: true,
+          }),
+          timeoutMs: 14000,
+        }).catch(() => null);
+        let seq = r?.json?.result?.sequence || [];
+        if (!seq.length) {
+          const stRes = await req({
+            url: `${YM}/rotor/station/track:${encodeURIComponent(cleanId)}/tracks`,
+            headers: ymHeaders(oauth),
+            timeoutMs: 12000,
+          }).catch(() => null);
+          seq = stRes?.json?.result?.sequence || [];
+        }
+        const tracks = seq.map((it) => it.track || it).filter((t) => t && t.id && String(t.id).split(':')[0] !== cleanId).map((t) => ({
+          id: String(t.id).split(':')[0],
+          source: 'yandex',
+          title: t.title || 'Без названия',
+          artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+          album: t.albums?.[0]?.title || '',
+          cover: ymCover(t),
+          durationMs: t.durationMs || 0,
+        }));
+        if (tracks.length) return yandex.enrichCovers(oauth, tracks);
+      } catch {}
+      return [];
     },
   };
 
@@ -600,24 +945,181 @@ const NexoryApi = (() => {
       const tracks = (c.localTracks || []).filter((t) =>
         `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(ql)
       );
-      return { tracks, albums: [], artists: [] };
+      const albMap = new Map();
+      const artMap = new Map();
+      for (const t of tracks) {
+        if (t.album) {
+          const ak = t.album.toLowerCase();
+          if (!albMap.has(ak)) albMap.set(ak, { id: t.album, source: 'local', title: t.album, artist: t.artist, cover: t.cover, tracks: [] });
+          albMap.get(ak).tracks.push(t);
+        }
+        const firstArt = String(t.artist || '').split(',')[0].trim();
+        if (firstArt && firstArt !== '—') {
+          const rk = firstArt.toLowerCase();
+          if (!artMap.has(rk)) artMap.set(rk, { id: firstArt, source: 'local', name: firstArt, cover: t.cover, tracks: [] });
+          artMap.get(rk).tracks.push(t);
+        }
+      }
+      const playlists = (c.playlists || []).filter((p) => String(p.name || '').toLowerCase().includes(ql)).map((p) => ({
+        id: p.id,
+        source: 'local',
+        title: p.name,
+        artist: `${(p.tracks || []).length} треков`,
+        cover: p.cover || (p.tracks || []).find((t) => t.cover)?.cover || null,
+        tracks: p.tracks || [],
+      }));
+      return {
+        tracks,
+        albums: Array.from(albMap.values()).slice(0, 8),
+        artists: Array.from(artMap.values()).slice(0, 8),
+        playlists,
+      };
     }
     if (c.apiMode === 'gateway') {
       const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
-      return { tracks: d.tracks || [], albums: [], artists: [] };
+      return { tracks: d.tracks || [], albums: d.albums || [], artists: d.artists || [], playlists: d.playlists || [] };
     }
     try {
       if (source === 'yandex') return await yandex.search(q);
-      if (source === 'vk') return await vk.search(q);
-      if (source === 'soundcloud') return await soundcloud.search(q);
+      if (source === 'vk') return { ...(await vk.search(q)), playlists: [] };
+      if (source === 'soundcloud') return { ...(await soundcloud.search(q)), playlists: [] };
     } catch (e) {
       if (c.apiMode === 'auto' && c.gatewayUrl) {
         const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
-        return { tracks: d.tracks || [], albums: [], artists: [] };
+        return { tracks: d.tracks || [], albums: d.albums || [], artists: d.artists || [], playlists: d.playlists || [] };
       }
       throw e;
     }
-    return { tracks: [], albums: [], artists: [] };
+    return { tracks: [], albums: [], artists: [], playlists: [] };
+  }
+
+  async function fetchYmNewReleases() {
+    return yandex.fetchNewReleases();
+  }
+
+  async function fetchYmCharts() {
+    return yandex.fetchCharts();
+  }
+
+  async function fetchWaveByTrack(track) {
+    if (!track) return [];
+    const c = NexoryStore.get();
+    if (track.source === 'yandex' && c.yandexToken) {
+      const ym = await yandex.fetchWaveByTrack(track);
+      if (ym.length) return ym;
+    }
+    // Fallback related search for VK / SoundCloud / Local or unauthenticated YM
+    try {
+      const query = track.artist && track.artist !== '—' ? track.artist.split(',')[0].trim() : track.title;
+      if (!query) return [];
+      const src = track.source === 'vk' || track.source === 'soundcloud' || track.source === 'local'
+        ? track.source
+        : (c.yandexToken ? 'yandex' : (c.vkToken ? 'vk' : (c.scClientId ? 'soundcloud' : 'local')));
+      const res = await search(query, src);
+      const seedId = `${track.source || ''}:${track.id ?? ''}`;
+      return (res?.tracks || []).filter((t) => `${t.source || ''}:${t.id ?? ''}` !== seedId);
+    } catch {
+      return [];
+    }
+  }
+
+  function parsePlaylistTextOrFile(text, ext = 'txt') {
+    const cleanExt = String(ext || 'txt').toLowerCase().replace(/^\./, '');
+    const content = String(text || '').replace(/^\uFEFF/, '').trim();
+    if (!content) return { title: '', entries: [], directTracks: null };
+
+    const parseLine = (raw) => {
+      const s = String(raw || '').replace(/^\s*\d+[.)]\s*/, '').replace(/^[-•*]\s+/, '').trim();
+      if (!s) return null;
+      for (const sep of [' — ', ' – ', ' - ', '\t']) {
+        const idx = s.indexOf(sep);
+        if (idx > 0) {
+          return { artist: s.slice(0, idx).trim(), title: s.slice(idx + sep.length).trim(), raw: s };
+        }
+      }
+      return { artist: '', title: s, raw: s };
+    };
+
+    if (cleanExt === 'json' || content.startsWith('{') || content.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(content);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.tracks) ? parsed.tracks : []);
+        return {
+          title: parsed.title || parsed.name || '',
+          directTracks: list,
+          entries: list.map((t) => ({ artist: t.artist || '', title: t.title || '', raw: `${t.artist || ''} - ${t.title || ''}` })),
+        };
+      } catch {}
+    }
+
+    if (cleanExt === 'm3u' || cleanExt === 'm3u8' || content.startsWith('#EXTM3U')) {
+      const entries = [];
+      let pendingInfo = '';
+      let title = '';
+      for (const rowRaw of content.split(/\r?\n/)) {
+        const row = rowRaw.trim();
+        if (!row) continue;
+        if (row.startsWith('#PLAYLIST:')) title = row.slice(10).trim();
+        else if (row.startsWith('#EXTINF:')) {
+          const comma = row.indexOf(',');
+          pendingInfo = comma >= 0 ? row.slice(comma + 1).trim() : '';
+        } else if (!row.startsWith('#')) {
+          const name = pendingInfo || row.split(/[\\/]/).pop().replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+          const parsed = parseLine(name);
+          if (parsed) {
+            if (/^[a-zA-Z]:[\\/]|^\//.test(row)) parsed.localPath = row;
+            entries.push(parsed);
+          }
+          pendingInfo = '';
+        }
+      }
+      return { title, entries, directTracks: null };
+    }
+
+    if (cleanExt === 'csv') {
+      const lines = content.split(/\r?\n/).filter((l) => l.trim());
+      if (!lines.length) return { title: '', entries: [], directTracks: null };
+      const delim = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+      const splitCsv = (line) => {
+        const out = [];
+        let cur = '';
+        let inQ = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+            else inQ = !inQ;
+          } else if (ch === delim && !inQ) {
+            out.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur.trim());
+        return out;
+      };
+      const hdr = splitCsv(lines[0]).map((x) => x.toLowerCase());
+      let aIdx = hdr.findIndex((h) => /artist|исполнитель|author/.test(h));
+      let tIdx = hdr.findIndex((h) => /title|track|name|название|трек/.test(h));
+      const hasHdr = aIdx >= 0 || tIdx >= 0;
+      if (aIdx < 0) aIdx = 0;
+      if (tIdx < 0) tIdx = hdr.length > 1 ? 1 : 0;
+      const entries = [];
+      for (let i = hasHdr ? 1 : 0; i < lines.length; i++) {
+        const cols = splitCsv(lines[i]);
+        const artist = cols[aIdx] || '';
+        const title = cols[tIdx] || '';
+        if (artist || title) entries.push({ artist, title: title || artist, raw: artist && title ? `${artist} - ${title}` : (title || artist) });
+      }
+      return { title: '', entries, directTracks: null };
+    }
+
+    return {
+      title: '',
+      entries: content.split(/\r?\n/).map(parseLine).filter(Boolean),
+      directTracks: null,
+    };
   }
 
   async function resolveDirectUrl(track) {
@@ -733,19 +1235,126 @@ const NexoryApi = (() => {
   }
 
   function parseLrc(raw) {
-    const lines = [];
+    const rawLines = [];
     for (const row of String(raw || '').split('\n')) {
       const m = row.trim().match(/^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$/);
-      if (m && m[4].trim()) {
-        const ms = Number((m[3] || '0').padEnd(3, '0').slice(0, 3));
-        lines.push({ time: Number(m[1]) * 60 + Number(m[2]) + ms / 1000, text: m[4].trim() });
+      if (!m) continue;
+      const ms = Number((m[3] || '0').padEnd(3, '0').slice(0, 3));
+      const lineTime = Number(m[1]) * 60 + Number(m[2]) + ms / 1000;
+      const body = m[4].trim();
+      if (!body) continue;
+
+      // Support enhanced word-timed LRC: <00:12.34>word <00:12.80>next
+      const wordTagRe = /<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>\s*([^<]+)/g;
+      const tagged = [];
+      let wm;
+      while ((wm = wordTagRe.exec(body)) !== null) {
+        const wms = Number((wm[3] || '0').padEnd(3, '0').slice(0, 3));
+        const wt = Number(wm[1]) * 60 + Number(wm[2]) + wms / 1000;
+        const txt = wm[4].trim();
+        if (txt) tagged.push({ text: txt, time: wt, duration: 0 });
+      }
+      const cleanText = tagged.length ? tagged.map((w) => w.text).join(' ') : body.replace(/<\d{1,2}:\d{2}(?:\.\d{1,3})?>/g, '').trim();
+      if (!cleanText) continue;
+      rawLines.push({ time: lineTime, text: cleanText, taggedWords: tagged.length ? tagged : null });
+    }
+    rawLines.sort((a, b) => a.time - b.time);
+
+    // Build Dotify word-level timing + backing vocal flags + instrumental interlude dots!
+    const out = [];
+    const buildWords = (line, nextTime) => {
+      const gap = nextTime != null ? Math.max(0.5, nextTime - line.time) : 3.6;
+      if (line.taggedWords) {
+        const ws = line.taggedWords;
+        let inParen = false;
+        return ws.map((w, i) => {
+          const s = w.text.trim();
+          if (s.startsWith('(') || s.startsWith('（')) inParen = true;
+          const isParen = inParen;
+          if (/[)）][.,!?;:—"']*$/.test(s)) inParen = false;
+          const nextWt = ws[i + 1]?.time ?? (line.time + Math.min(gap, 5.5));
+          return { text: w.text, time: w.time, duration: Math.max(0.14, Math.min(1.8, nextWt - w.time)), isParen };
+        });
+      }
+      const tokens = line.text.split(/\s+/).filter(Boolean);
+      const weights = tokens.map((tok) => {
+        let w = Math.max(2, tok.replace(/[^a-zA-Zа-яА-ЯёЁ0-9]/g, '').length);
+        if (/[,;:—–-]$/.test(tok)) w += 2.2;
+        if (/[.!?…]$/.test(tok)) w += 3.0;
+        return w;
+      });
+      const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+      const estSpan = Math.min(gap * 0.9, Math.max(0.9, Math.min(gap, totalW * 0.082 + tokens.length * 0.08)));
+      let cursor = line.time;
+      let inParen = false;
+      return tokens.map((tok, i) => {
+        if (tok.startsWith('(') || tok.startsWith('（')) inParen = true;
+        const isParen = inParen;
+        if (/[)）][.,!?;:—"']*$/.test(tok)) inParen = false;
+        const dur = Math.max(0.14, estSpan * (weights[i] / totalW));
+        const word = { text: tok, time: cursor, duration: dur, isParen };
+        cursor += dur;
+        return word;
+      });
+    };
+
+    if (rawLines.length && rawLines[0].time >= 4.2) {
+      out.push({ isInterlude: true, time: 0.4, endTime: rawLines[0].time - 0.15, text: '', words: [] });
+    }
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      const next = rawLines[i + 1];
+      const words = buildWords(line, next?.time ?? null);
+      const lastW = words[words.length - 1];
+      const endTime = lastW ? lastW.time + lastW.duration : line.time + 2.6;
+      const trimmed = line.text.trim();
+      const isEntirelyParen = /^\(.*\)$/.test(trimmed);
+      out.push({ time: line.time, endTime, text: line.text, words, isEntirelyParen, isInterlude: false });
+      if (next && next.time - endTime >= 4.6) {
+        out.push({ isInterlude: true, time: endTime + 0.35, endTime: next.time - 0.2, text: '', words: [] });
       }
     }
-    return lines.sort((a, b) => a.time - b.time);
+    return out;
+  }
+
+  async function readLocalLrcSidecar(track) {
+    if (!track?.localPath) return '';
+    const lrcPath = String(track.localPath).replace(/\.[^.\\/]+$/, '.lrc');
+    if (!lrcPath || lrcPath === track.localPath) return '';
+    try {
+      if (typeof window.NexoryDesktop?.readTextFile === 'function') {
+        const txt = await window.NexoryDesktop.readTextFile(lrcPath);
+        if (txt && String(txt).trim()) return String(txt);
+      }
+    } catch {}
+    try {
+      if (typeof window.NexoryDesktop?.getFileUrl === 'function') {
+        const fileUrl = await window.NexoryDesktop.getFileUrl(lrcPath);
+        if (fileUrl) {
+          const resp = await fetch(fileUrl);
+          if (resp.ok) {
+            const txt = await resp.text();
+            if (txt && txt.trim()) return txt;
+          }
+        }
+      }
+    } catch {}
+    return '';
   }
 
   async function fetchLyrics(track) {
+    if (!track) return { synced: [], plain: '' };
     const c = NexoryStore.get();
+
+    // Check local .lrc sidecar file before remote fallbacks
+    if (track.source === 'local' || track.isLocal || track.localPath) {
+      const sidecarText = await readLocalLrcSidecar(track);
+      if (sidecarText) {
+        const synced = parseLrc(sidecarText);
+        return { synced, plain: synced.length ? '' : sidecarText };
+      }
+    }
+
     if (track.source === 'yandex' && c.yandexToken) {
       try {
         const oauth = cleanYm(c.yandexToken);
@@ -787,7 +1396,12 @@ const NexoryApi = (() => {
     resolveDirectUrl,
     resolvePlayableUrl,
     waveFetch: () => yandex.waveFetch(),
+    fetchYmNewReleases,
+    fetchYmCharts,
+    fetchWaveByTrack,
+    parsePlaylistTextOrFile,
     importPlaylist,
     fetchLyrics,
+    parseLrc,
   };
 })();

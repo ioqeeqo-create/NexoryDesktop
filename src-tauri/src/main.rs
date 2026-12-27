@@ -29,11 +29,56 @@ struct AppState {
     minimize_to_tray: Mutex<bool>,
     saved_size: Mutex<Option<PhysicalSize<u32>>>,
     saved_pos: Mutex<Option<PhysicalPosition<i32>>>,
+    saved_mini_size: Mutex<Option<(u32, u32)>>,
+    always_on_top: Mutex<bool>,
+    overlay_follow: Mutex<bool>,
+    last_overlay_cfg: Mutex<Option<OverlayConfig>>,
     http: Arc<RwLock<reqwest::Client>>,
     db: Arc<Database>,
     proxy: AudioProxy,
     discord: DiscordState,
     hotkeys: Mutex<HotkeyMap>,
+}
+
+fn sync_overlay_follow(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if !*state.overlay_follow.lock().unwrap() {
+        return;
+    }
+    let Some(cfg) = state.last_overlay_cfg.lock().unwrap().clone() else {
+        return;
+    };
+    if !cfg.is_active() {
+        return;
+    }
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(st) = app_handle.try_state::<AppState>() else {
+            return;
+        };
+        if !*st.overlay_follow.lock().unwrap() {
+            return;
+        }
+        let Some(latest_cfg) = st.last_overlay_cfg.lock().unwrap().clone() else {
+            return;
+        };
+        if !latest_cfg.is_active() {
+            let _ = system::hide_overlay(&app_handle);
+            return;
+        }
+        let Some(main_win) = app_handle.get_webview_window("main") else {
+            return;
+        };
+        let minimized = main_win.is_minimized().unwrap_or(false);
+        let visible = main_win.is_visible().unwrap_or(true);
+        if minimized || !visible {
+            let _ = system::apply_overlay(&app_handle, &latest_cfg);
+        } else {
+            let _ = system::hide_overlay(&app_handle);
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -131,6 +176,7 @@ fn win_action(
     match action.as_str() {
         "minimize" => {
             let _ = window.minimize();
+            sync_overlay_follow(&app);
         }
         "maximize" => {
             if window.is_maximized().unwrap_or(false) {
@@ -143,6 +189,7 @@ fn win_action(
             let to_tray = *state.minimize_to_tray.lock().unwrap();
             if to_tray {
                 let _ = window.hide();
+                sync_overlay_follow(&app);
             } else {
                 app.exit(0);
             }
@@ -164,14 +211,21 @@ fn win_action(
                     *state.saved_pos.lock().unwrap() = Some(pos);
                 }
                 let _ = window.unmaximize();
-                let _ = window.set_min_size(Some(LogicalSize::new(340.0, 84.0)));
-                let _ = window.set_size(LogicalSize::new(392.0, 96.0));
-                let _ = window.set_always_on_top(true);
-                let _ = window.set_resizable(false);
-            } else {
-                let _ = window.set_always_on_top(false);
                 let _ = window.set_resizable(true);
-                let _ = window.set_min_size(Some(LogicalSize::new(820.0, 560.0)));
+                let _ = window.set_min_size(Some(LogicalSize::new(200.0, 72.0)));
+                let (mw, mh) = state.saved_mini_size.lock().unwrap().unwrap_or((392, 96));
+                let _ = window.set_size(LogicalSize::new(mw as f64, mh as f64));
+                let _ = window.set_always_on_top(true);
+            } else {
+                if let (Ok(sz), Ok(sf)) = (window.inner_size(), window.scale_factor()) {
+                    let lw = ((sz.width as f64) / sf).round().max(200.0) as u32;
+                    let lh = ((sz.height as f64) / sf).round().max(72.0) as u32;
+                    *state.saved_mini_size.lock().unwrap() = Some((lw, lh));
+                }
+                let aot = *state.always_on_top.lock().unwrap();
+                let _ = window.set_always_on_top(aot);
+                let _ = window.set_resizable(true);
+                let _ = window.set_min_size(Some(LogicalSize::new(920.0, 620.0)));
                 if let Some(sz) = *state.saved_size.lock().unwrap() {
                     let _ = window.set_size(sz);
                 } else {
@@ -182,6 +236,29 @@ fn win_action(
                 }
             }
             return *mini;
+        }
+        "set-mini-layout:wide" | "set-mini-layout:square" | "set-mini-layout:tall" => {
+            let (w, h) = match action.as_str() {
+                "set-mini-layout:square" => (260u32, 260u32),
+                "set-mini-layout:tall" => (260u32, 380u32),
+                _ => (392u32, 96u32),
+            };
+            *state.saved_mini_size.lock().unwrap() = Some((w, h));
+            if *state.is_mini.lock().unwrap() {
+                let _ = window.set_size(LogicalSize::new(w as f64, h as f64));
+            }
+        }
+        "set-always-on-top:true" | "set-always-on-top:false" => {
+            let enabled = action.ends_with(":true");
+            *state.always_on_top.lock().unwrap() = enabled;
+            if !*state.is_mini.lock().unwrap() {
+                let _ = window.set_always_on_top(enabled);
+            }
+            let _ = app.emit_to("main", "always-on-top", enabled);
+            return enabled;
+        }
+        "get-always-on-top" => {
+            return *state.always_on_top.lock().unwrap();
         }
         _ => {}
     }
@@ -448,6 +525,71 @@ fn parse_shortcut_str(raw: &str) -> Option<Shortcut> {
             "arrowright" | "right" => code = Some(Code::ArrowRight),
             "arrowup" | "up" => code = Some(Code::ArrowUp),
             "arrowdown" | "down" => code = Some(Code::ArrowDown),
+            "comma" | "," => code = Some(Code::Comma),
+            "period" | "." => code = Some(Code::Period),
+            "slash" | "/" => code = Some(Code::Slash),
+            "minus" | "-" => code = Some(Code::Minus),
+            "equal" | "=" => code = Some(Code::Equal),
+            "bracketleft" | "[" => code = Some(Code::BracketLeft),
+            "bracketright" | "]" => code = Some(Code::BracketRight),
+            "f1" => code = Some(Code::F1),
+            "f2" => code = Some(Code::F2),
+            "f3" => code = Some(Code::F3),
+            "f4" => code = Some(Code::F4),
+            "f5" => code = Some(Code::F5),
+            "f6" => code = Some(Code::F6),
+            "f7" => code = Some(Code::F7),
+            "f8" => code = Some(Code::F8),
+            "f9" => code = Some(Code::F9),
+            "f10" => code = Some(Code::F10),
+            "f11" => code = Some(Code::F11),
+            "f12" => code = Some(Code::F12),
+            s if s.starts_with("key") && s.len() == 4 => {
+                code = match s.chars().nth(3).unwrap() {
+                    'a' => Some(Code::KeyA),
+                    'b' => Some(Code::KeyB),
+                    'c' => Some(Code::KeyC),
+                    'd' => Some(Code::KeyD),
+                    'e' => Some(Code::KeyE),
+                    'f' => Some(Code::KeyF),
+                    'g' => Some(Code::KeyG),
+                    'h' => Some(Code::KeyH),
+                    'i' => Some(Code::KeyI),
+                    'j' => Some(Code::KeyJ),
+                    'k' => Some(Code::KeyK),
+                    'l' => Some(Code::KeyL),
+                    'm' => Some(Code::KeyM),
+                    'n' => Some(Code::KeyN),
+                    'o' => Some(Code::KeyO),
+                    'p' => Some(Code::KeyP),
+                    'q' => Some(Code::KeyQ),
+                    'r' => Some(Code::KeyR),
+                    's' => Some(Code::KeyS),
+                    't' => Some(Code::KeyT),
+                    'u' => Some(Code::KeyU),
+                    'v' => Some(Code::KeyV),
+                    'w' => Some(Code::KeyW),
+                    'x' => Some(Code::KeyX),
+                    'y' => Some(Code::KeyY),
+                    'z' => Some(Code::KeyZ),
+                    _ => None,
+                };
+            }
+            s if s.starts_with("digit") && s.len() == 6 => {
+                code = match s.chars().nth(5).unwrap() {
+                    '0' => Some(Code::Digit0),
+                    '1' => Some(Code::Digit1),
+                    '2' => Some(Code::Digit2),
+                    '3' => Some(Code::Digit3),
+                    '4' => Some(Code::Digit4),
+                    '5' => Some(Code::Digit5),
+                    '6' => Some(Code::Digit6),
+                    '7' => Some(Code::Digit7),
+                    '8' => Some(Code::Digit8),
+                    '9' => Some(Code::Digit9),
+                    _ => None,
+                };
+            }
             s if s.len() == 1 => {
                 let ch = s.chars().next().unwrap();
                 code = match ch {
@@ -530,8 +672,54 @@ fn set_global_hotkeys(
 }
 
 #[tauri::command]
-fn set_overlay(app: tauri::AppHandle, cfg: OverlayConfig) -> Result<(), String> {
+async fn set_overlay(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    cfg: OverlayConfig,
+) -> Result<(), String> {
+    *state.overlay_follow.lock().unwrap() = cfg.follow;
+    *state.last_overlay_cfg.lock().unwrap() = Some(cfg.clone());
+
+    if !cfg.is_active() {
+        return system::hide_overlay(&app);
+    }
+
+    if cfg.follow {
+        if let Some(main_win) = app.get_webview_window("main") {
+            let minimized = main_win.is_minimized().unwrap_or(false);
+            let visible = main_win.is_visible().unwrap_or(true);
+            if !minimized && visible {
+                return system::hide_overlay(&app);
+            }
+        }
+    }
+
     system::apply_overlay(&app, &cfg)
+}
+
+#[tauri::command]
+async fn set_overlay_expanded(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    expanded: bool,
+) -> Result<(), String> {
+    let cfg_opt = state.last_overlay_cfg.lock().unwrap().clone();
+    let Some(cfg) = cfg_opt else {
+        return Ok(());
+    };
+    system::set_overlay_expanded(&app, &cfg, expanded)
+}
+
+#[tauri::command]
+fn overlay_action(app: tauri::AppHandle, action: String, value: Option<f64>) {
+    let _ = app.emit_to(
+        "main",
+        "overlay-action",
+        serde_json::json!({
+            "action": action,
+            "value": value,
+        }),
+    );
 }
 
 #[tauri::command]
@@ -579,6 +767,10 @@ fn main() {
             minimize_to_tray: Mutex::new(true),
             saved_size: Mutex::new(None),
             saved_pos: Mutex::new(None),
+            saved_mini_size: Mutex::new(None),
+            always_on_top: Mutex::new(false),
+            overlay_follow: Mutex::new(false),
+            last_overlay_cfg: Mutex::new(None),
             http,
             db,
             proxy,
@@ -604,20 +796,27 @@ fn main() {
                 .build(),
         )
         .on_window_event(|window, event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                let list: Vec<String> = paths
-                    .iter()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .collect();
-                let _ = window.emit("files-dropped", list);
+            match event {
+                WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                    let list: Vec<String> = paths
+                        .iter()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .collect();
+                    let _ = window.emit("files-dropped", list);
+                }
+                WindowEvent::Resized(_) | WindowEvent::Moved(_) if window.label() == "main" => {
+                    sync_overlay_follow(window.app_handle());
+                }
+                _ => {}
             }
         })
         .setup(|app| {
             let show_i = MenuItem::with_id(app, "show", "Открыть Nexory", true, None::<&str>)?;
             let play_i = MenuItem::with_id(app, "toggle", "Плей / Пауза", true, None::<&str>)?;
             let next_i = MenuItem::with_id(app, "next", "Следующий трек", true, None::<&str>)?;
+            let prev_i = MenuItem::with_id(app, "prev", "Предыдущий трек", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &play_i, &next_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &play_i, &next_i, &prev_i, &quit_i])?;
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -626,7 +825,9 @@ fn main() {
                     "show" => {
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.show();
+                            let _ = w.unminimize();
                             let _ = w.set_focus();
+                            sync_overlay_follow(app);
                         }
                     }
                     "toggle" => {
@@ -634,6 +835,9 @@ fn main() {
                     }
                     "next" => {
                         let _ = app.emit("media-key", "next");
+                    }
+                    "prev" => {
+                        let _ = app.emit("tray-action", "prev");
                     }
                     "quit" => {
                         app.exit(0);
@@ -650,7 +854,9 @@ fn main() {
                         let app = tray.app_handle();
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.show();
+                            let _ = w.unminimize();
                             let _ = w.set_focus();
+                            sync_overlay_follow(app);
                         }
                     }
                 });
@@ -694,6 +900,8 @@ fn main() {
             discord_update,
             set_global_hotkeys,
             set_overlay,
+            set_overlay_expanded,
+            overlay_action,
             overlay_update
         ])
         .run(tauri::generate_context!())

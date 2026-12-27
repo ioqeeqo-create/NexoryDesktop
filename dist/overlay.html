@@ -2,103 +2,1676 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Nexory Overlay</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    @font-face {
+      font-family: 'YS Text';
+      src: url('./assets/fonts/YSText-Regular.woff2') format('woff2');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'YS Text';
+      src: url('./assets/fonts/YSText-Medium.woff2') format('woff2');
+      font-weight: 500 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'YS Text';
+      src: url('./assets/fonts/YSText-Bold.woff2') format('woff2');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'YS Text';
+      src: url('./assets/fonts/YSText-Black.woff2') format('woff2');
+      font-weight: 800 900;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --ov-font: 'YS Text', 'Segoe UI', system-ui, sans-serif;
+      --ov-alpha: 0.88;
+      --ov-opacity: 1;
+      --ov-scale: 1;
+      --ov-accent: #ffffff;
+      --ov-glow-rgb: 255, 255, 255;
+      --ov-fill-rgb: 255, 255, 255;
+      --ov-radius: 14px;
+      --ov-cover-radius: 9px;
+      --ov-dock-radius: 18px;
+      --ov-full-radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
       background: transparent;
-      font-family: 'Segoe UI', -apple-system, sans-serif;
-      color: #fff;
-      user-select: none;
+      font-family: var(--ov-font);
+      color: #ffffff;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
-    .card {
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      outline: none;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Scale wrapper matching Dotify's origin-top-left viewport scale */
+    .ov-scale-wrap {
+      width: calc(100vw / var(--ov-scale, 1));
+      height: calc(100vh / var(--ov-scale, 1));
+      transform: scale(var(--ov-scale, 1));
+      transform-origin: top left;
+      overflow: hidden;
+    }
+
+    .ov-stage {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      align-items: flex-end;
+      overflow: hidden;
+      transition: opacity 0.2s ease;
+    }
+
+    /* 9-position anchoring inside the overlay viewport */
+    .ov-stage[data-pos="top-left"] { justify-content: flex-start; align-items: flex-start; }
+    .ov-stage[data-pos="top-center"] { justify-content: flex-start; align-items: center; }
+    .ov-stage[data-pos="top-right"] { justify-content: flex-start; align-items: flex-end; }
+    .ov-stage[data-pos="left-center"] { justify-content: center; align-items: flex-start; }
+    .ov-stage[data-pos="center"] { justify-content: center; align-items: center; }
+    .ov-stage[data-pos="right-center"] { justify-content: center; align-items: flex-end; }
+    .ov-stage[data-pos="bottom-left"] { justify-content: flex-end; align-items: flex-start; }
+    .ov-stage[data-pos="bottom-center"] { justify-content: flex-end; align-items: center; }
+    .ov-stage[data-pos="bottom-right"] { justify-content: flex-end; align-items: flex-end; }
+
+    /* Pill vs Default border overrides */
+    [data-border="pill"] {
+      --ov-radius: 9999px;
+      --ov-cover-radius: 50%;
+      --ov-dock-radius: 22px;
+      --ov-full-radius: 9999px;
+    }
+
+    /* Shared translucent surface & cover-tinted ambient glow */
+    .ov-surface {
       position: relative;
+      overflow: hidden;
+      background: rgba(12, 12, 16, var(--ov-alpha, 0.88));
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      backdrop-filter: blur(22px) saturate(140%);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      opacity: var(--ov-opacity, 1);
+      transition: opacity 0.25s ease, border-radius 0.25s ease, background-color 0.25s ease;
+    }
+
+    .ov-surface.is-idle {
+      opacity: calc(var(--ov-opacity, 1) * 0.68);
+    }
+
+    .ov-glow {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(120% 140% at 0% 50%, rgba(var(--ov-glow-rgb), 0.24) 0%, rgba(var(--ov-glow-rgb), 0.06) 52%, transparent 82%);
+      transition: background 0.55s ease;
+    }
+
+    /* Animated 3-bar EQ visualizer (Dotify PlayingBars parity) */
+    .eq-bars {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 2px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+
+    .eq-bar {
+      width: 2.5px;
+      height: 100%;
+      border-radius: 9999px;
+      background: var(--ov-accent, #ffffff);
+      transform-origin: bottom center;
+      animation: eq-bounce var(--bar-dur, 0.95s) ease-in-out infinite;
+    }
+
+    .eq-bar:nth-child(1) { --bar-from: 0.28; --bar-to: 0.92; --bar-rest: 0.45; --bar-dur: 0.92s; }
+    .eq-bar:nth-child(2) { --bar-from: 0.78; --bar-to: 0.30; --bar-rest: 0.68; --bar-dur: 1.05s; }
+    .eq-bar:nth-child(3) { --bar-from: 0.38; --bar-to: 0.86; --bar-rest: 0.38; --bar-dur: 0.88s; }
+
+    .eq-bars.paused .eq-bar {
+      animation: none;
+      transform: scaleY(var(--bar-rest, 0.35));
+      opacity: 0.55;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+
+    @keyframes eq-bounce {
+      0%, 100% { transform: scaleY(var(--bar-from, 0.3)); }
+      50% { transform: scaleY(var(--bar-to, 1)); }
+    }
+
+    /* Spin animation for loading indicator */
+    .ov-spin {
+      animation: ov-rotate 0.8s linear infinite;
+    }
+    @keyframes ov-rotate {
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes lyric-fade-in {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .lyric-anim {
+      animation: lyric-fade-in 0.24s ease;
+    }
+
+    /* ==================== MODE 1: CARD ==================== */
+    .mode-card {
+      width: 100%;
+      height: 100%;
+      border-radius: var(--ov-radius);
       display: flex;
       align-items: center;
       gap: 11px;
-      width: 100%;
-      height: 100%;
-      padding: 8px 12px;
-      border-radius: 14px;
-      background: rgba(12, 12, 16, var(--ov-alpha, 0.86));
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      backdrop-filter: blur(22px);
-      overflow: hidden;
-      opacity: 1;
-      transition: opacity 0.25s ease;
+      padding: 8px 13px 10px;
     }
-    .card.idle { opacity: 0.45; }
-    .cover {
-      width: 42px;
-      height: 42px;
-      border-radius: 8px;
+
+    [data-border="pill"] .mode-card {
+      padding: 8px 18px 10px 10px;
+    }
+
+    .card-cover {
+      position: relative;
+      z-index: 1;
+      width: 44px;
+      height: 44px;
+      border-radius: var(--ov-cover-radius);
       overflow: hidden;
       flex-shrink: 0;
-      background: rgba(255,255,255,0.08);
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.1);
     }
-    .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .meta { flex: 1; min-width: 0; }
-    .title {
+
+    .card-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .card-meta {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 1.5px;
+    }
+
+    .card-title {
       font-size: 13px;
       font-weight: 700;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.96);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .sub {
+
+    .card-artist {
       font-size: 11.5px;
-      color: rgba(255,255,255,0.68);
+      font-weight: 500;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.64);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      margin-top: 2px;
     }
-    .prog {
+
+    .card-lyric {
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.9);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-eq {
+      position: relative;
+      z-index: 1;
+      padding-left: 4px;
+    }
+
+    .card-prog {
       position: absolute;
       left: 0;
       right: 0;
       bottom: 0;
-      height: 2.5px;
-      background: rgba(255,255,255,0.12);
+      height: 3px;
+      z-index: 2;
+      background: rgba(255, 255, 255, 0.12);
     }
-    .prog-fill {
+
+    .card-prog-fill {
       height: 100%;
       width: 0%;
-      background: #ffffff;
-      transition: width 0.25s linear;
+      background: var(--ov-accent, #ffffff);
+      box-shadow: 0 0 8px rgba(var(--ov-fill-rgb), 0.5);
+      border-radius: 0 9999px 9999px 0;
+      will-change: width;
+    }
+
+    /* ==================== MODE 2: ISLAND (Dynamic Island Pill) ==================== */
+    .mode-island {
+      width: 248px;
+      height: 48px;
+      border-radius: 24px;
+      cursor: pointer;
+      transition:
+        width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+        border-radius 0.25s ease,
+        opacity 0.25s ease;
+    }
+
+    .mode-island.expanded {
+      width: 320px;
+      height: 136px;
+      border-radius: 24px;
+    }
+
+    [data-border="default"] .mode-island {
+      border-radius: 24px;
+    }
+
+    .island-collapsed {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      height: 100%;
+      padding: 0 13px 0 8px;
+      opacity: 1;
+      transition: opacity 0.14s ease;
+    }
+
+    .mode-island.expanded .island-collapsed {
+      display: none;
+    }
+
+    .island-pill-cover {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .island-pill-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .island-pill-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .island-pill-title {
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.96);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .island-pill-sub {
+      font-size: 10.5px;
+      line-height: 1.15;
+      color: rgba(255, 255, 255, 0.58);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .island-expanded {
+      position: relative;
+      z-index: 1;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+      height: 100%;
+      padding: 12px 13px 10px;
+      animation: island-fade 0.16s ease;
+    }
+
+    .mode-island.expanded .island-expanded {
+      display: flex;
+    }
+
+    @keyframes island-fade {
+      from { opacity: 0; transform: scale(0.98); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    .island-top {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    .island-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .island-exp-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .island-exp-artist {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.25;
+      color: rgba(255, 255, 255, 0.62);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+
+    .island-exp-sub {
+      margin-top: auto;
+      font-size: 11px;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.56);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .island-exp-lyric {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: rgba(255, 255, 255, 0.84);
+    }
+
+    .island-exp-time {
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+      color: rgba(255, 255, 255, 0.52);
+    }
+
+    .island-exp-cover {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    [data-border="pill"] .island-exp-cover {
+      border-radius: 50%;
+    }
+
+    .island-exp-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* Interactive seekbar */
+    .seek-hit {
+      position: relative;
+      padding: 6px 0;
+      margin: -6px 0;
+      cursor: pointer;
+      touch-action: none;
+    }
+
+    .seek-track {
+      position: relative;
+      width: 100%;
+      height: 4px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      transition: height 0.15s ease;
+    }
+
+    .seek-hit:hover .seek-track {
+      height: 5.5px;
+    }
+
+    .seek-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 9999px;
+      background: var(--ov-accent, #ffffff);
+      will-change: width;
+    }
+
+    /* Transport row */
+    .island-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+
+    .ov-btn {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.65);
+      transition: color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .ov-btn:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .ov-btn:active {
+      transform: scale(0.88);
+    }
+
+    .ov-btn.is-active {
+      color: var(--ov-accent, #ffffff);
+    }
+
+    .ov-btn.play-btn {
+      width: 32px;
+      height: 32px;
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .ov-btn.play-btn:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
+
+    .ov-btn svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+
+    .ov-btn.play-btn svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .repeat-one-badge {
+      position: absolute;
+      font-size: 7.5px;
+      font-weight: 800;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    /* ==================== MODE 3: DOCKED ==================== */
+    .mode-docked {
+      width: 320px;
+      max-width: 100%;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 13px 0 9px;
+      border-radius: 0 0 var(--ov-dock-radius) var(--ov-dock-radius);
+    }
+
+    .ov-stage[data-pos^="bottom"] .mode-docked {
+      border-radius: var(--ov-dock-radius) var(--ov-dock-radius) 0 0;
+    }
+
+    .ov-stage[data-pos="center"] .mode-docked,
+    .ov-stage[data-pos="left-center"] .mode-docked,
+    .ov-stage[data-pos="right-center"] .mode-docked {
+      border-radius: var(--ov-dock-radius);
+    }
+
+    .docked-bg-prog {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      z-index: 0;
+      pointer-events: none;
+      background: linear-gradient(
+        90deg,
+        rgba(var(--ov-fill-rgb), 0.16) 0%,
+        rgba(var(--ov-fill-rgb), 0.30) 100%
+      );
+      border-right: 1.5px solid rgba(var(--ov-fill-rgb), 0.55);
+      will-change: width;
+    }
+
+    .docked-cover {
+      position: relative;
+      z-index: 1;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    [data-border="default"] .docked-cover {
+      border-radius: 7px;
+    }
+
+    .docked-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .docked-meta {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .docked-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.96);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .docked-artist {
+      font-size: 10.5px;
+      line-height: 1.15;
+      color: rgba(255, 255, 255, 0.62);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .docked-eq {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* ==================== MODE 4: FULLSCREEN HUD BANNER ==================== */
+    .mode-fullscreen {
+      width: 100%;
+      height: 100%;
+      border-radius: var(--ov-full-radius);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 16px 13px;
+    }
+
+    [data-border="pill"] .mode-fullscreen {
+      padding: 10px 22px 13px 12px;
+    }
+
+    .fs-cover {
+      position: relative;
+      z-index: 1;
+      width: 56px;
+      height: 56px;
+      border-radius: var(--ov-cover-radius);
+      overflow: hidden;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+    }
+
+    .fs-cover img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .fs-body {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+    }
+
+    .fs-header {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .fs-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+
+    .fs-artist {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.6);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 1;
+    }
+
+    .fs-time {
+      margin-left: auto;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: rgba(255, 255, 255, 0.5);
+      flex-shrink: 0;
+    }
+
+    .fs-lyric {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.25;
+      color: rgba(255, 255, 255, 0.94);
+      text-shadow: 0 1px 10px rgba(var(--ov-glow-rgb), 0.32);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .fs-eq {
+      position: relative;
+      z-index: 1;
+    }
+
+    .fs-seek-hit {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 10px;
+      z-index: 3;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-end;
+      touch-action: none;
+    }
+
+    .fs-seek-track {
+      width: 100%;
+      height: 3.5px;
+      background: rgba(255, 255, 255, 0.14);
+      transition: height 0.15s ease;
+    }
+
+    .fs-seek-hit:hover .fs-seek-track {
+      height: 5px;
+    }
+
+    .fs-seek-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--ov-accent, #ffffff);
+      box-shadow: 0 0 10px rgba(var(--ov-fill-rgb), 0.55);
+      will-change: width;
     }
   </style>
 </head>
 <body>
-  <div class="card idle" id="card">
-    <div class="cover"><img id="cover" src="assets/images/nexory-icon.png" alt="" /></div>
-    <div class="meta">
-      <div class="title" id="title">Nexory</div>
-      <div class="sub" id="sub">Ожидание трека...</div>
+  <div class="ov-scale-wrap" id="ov-scale-wrap">
+    <div class="ov-stage" id="ov-stage" data-pos="top-right" data-border="default" data-mode="card">
+      <!-- CARD MODE -->
+      <div class="ov-surface mode-card is-idle" id="view-card">
+        <div class="ov-glow"></div>
+        <div class="card-cover"><img id="card-cover-img" src="assets/images/nexory-icon.png" alt="" /></div>
+        <div class="card-meta">
+          <div class="card-title" id="card-title">Nexory</div>
+          <div class="card-artist" id="card-artist">Ожидание трека...</div>
+          <div class="card-lyric hidden" id="card-lyric"></div>
+        </div>
+        <div class="card-eq">
+          <div class="eq-bars paused" id="card-eq">
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+          </div>
+        </div>
+        <div class="card-prog"><div class="card-prog-fill" id="card-fill"></div></div>
+      </div>
+
+      <!-- ISLAND MODE -->
+      <div class="ov-surface mode-island is-idle hidden" id="view-island">
+        <div class="ov-glow"></div>
+        <!-- Collapsed Pill -->
+        <div class="island-collapsed" id="island-collapsed">
+          <div class="island-pill-cover"><img id="isl-pill-cover-img" src="assets/images/nexory-icon.png" alt="" /></div>
+          <div class="island-pill-meta">
+            <div class="island-pill-title" id="isl-pill-title">Nexory</div>
+            <div class="island-pill-sub hidden" id="isl-pill-sub"></div>
+          </div>
+          <div class="eq-bars paused" id="isl-eq">
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+          </div>
+        </div>
+
+        <!-- Expanded Card (320x136) -->
+        <div class="island-expanded" id="island-expanded">
+          <div class="island-top">
+            <div class="island-info">
+              <div class="island-exp-title" id="isl-exp-title">Nexory</div>
+              <div class="island-exp-artist" id="isl-exp-artist">Ожидание трека...</div>
+              <div class="island-exp-sub">
+                <span class="island-exp-lyric hidden" id="isl-exp-lyric"></span>
+                <span class="island-exp-time" id="isl-exp-time">0:00 / 0:00</span>
+              </div>
+            </div>
+            <div class="island-exp-cover"><img id="isl-exp-cover-img" src="assets/images/nexory-icon.png" alt="" /></div>
+          </div>
+
+          <div class="seek-hit" id="isl-seek-hit" title="Перемотка">
+            <div class="seek-track"><div class="seek-fill" id="isl-seek-fill"></div></div>
+          </div>
+
+          <div class="island-controls" id="isl-controls">
+            <button type="button" class="ov-btn" id="btn-repeat" title="Повтор" aria-label="Повтор">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="17 1 21 5 17 9"></polyline>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                <polyline points="7 23 3 19 7 15"></polyline>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+              </svg>
+              <span class="repeat-one-badge hidden" id="repeat-one-badge">1</span>
+            </button>
+
+            <button type="button" class="ov-btn" id="btn-prev" title="Предыдущий" aria-label="Предыдущий">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 5a1 1 0 0 1 1 1v12a1 1 0 1 1-2 0V6a1 1 0 0 1 1-1zm12.4.8a1 1 0 0 1 .6.9v10.6a1 1 0 0 1-1.56.83l-7.9-5.3a1 1 0 0 1 0-1.66l7.9-5.3a1 1 0 0 1 .96-.07z"/>
+              </svg>
+            </button>
+
+            <button type="button" class="ov-btn play-btn" id="btn-play" title="Воспроизведение / Пауза" aria-label="Пауза">
+              <svg id="ico-play" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M7.5 5.6a1.1 1.1 0 0 1 1.66-.95l10.2 6.4a1.1 1.1 0 0 1 0 1.9l-10.2 6.4A1.1 1.1 0 0 1 7.5 18.4V5.6z"/>
+              </svg>
+              <svg id="ico-pause" class="hidden" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="5" width="4.2" height="14" rx="1.4"/>
+                <rect x="13.8" y="5" width="4.2" height="14" rx="1.4"/>
+              </svg>
+              <svg id="ico-loading" class="hidden ov-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                <path d="M12 3a9 9 0 1 0 9 9" stroke-linecap="round"/>
+              </svg>
+            </button>
+
+            <button type="button" class="ov-btn" id="btn-next" title="Следующий" aria-label="Следующий">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M18 5a1 1 0 0 1 1 1v12a1 1 0 1 1-2 0V6a1 1 0 0 1 1-1zM5.6 5.8a1 1 0 0 0-.6.9v10.6a1 1 0 0 0 1.56.83l7.9-5.3a1 1 0 0 0 0-1.66l-7.9-5.3a1 1 0 0 0-.96-.07z"/>
+              </svg>
+            </button>
+
+            <button type="button" class="ov-btn" id="btn-shuffle" title="Перемешать" aria-label="Перемешать">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- DOCKED MODE -->
+      <div class="ov-surface mode-docked is-idle hidden" id="view-docked">
+        <div class="docked-bg-prog" id="docked-fill"></div>
+        <div class="docked-cover"><img id="docked-cover-img" src="assets/images/nexory-icon.png" alt="" /></div>
+        <div class="docked-meta">
+          <div class="docked-title" id="docked-title">Nexory</div>
+          <div class="docked-artist" id="docked-artist">Ожидание трека...</div>
+        </div>
+        <div class="docked-eq">
+          <div class="eq-bars paused" id="docked-eq">
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FULLSCREEN HUD MODE -->
+      <div class="ov-surface mode-fullscreen is-idle hidden" id="view-fullscreen">
+        <div class="ov-glow"></div>
+        <div class="fs-cover"><img id="fs-cover-img" src="assets/images/nexory-icon.png" alt="" /></div>
+        <div class="fs-body">
+          <div class="fs-header">
+            <span class="fs-title" id="fs-title">Nexory</span>
+            <span class="fs-artist" id="fs-artist">Ожидание трека...</span>
+            <span class="fs-time hidden" id="fs-time">0:00 / 0:00</span>
+          </div>
+          <div class="fs-lyric" id="fs-lyric">Ожидание трека...</div>
+        </div>
+        <div class="fs-eq">
+          <div class="eq-bars paused" id="fs-eq">
+            <div class="eq-bar"></div><div class="eq-bar"></div><div class="eq-bar"></div>
+          </div>
+        </div>
+        <div class="fs-seek-hit" id="fs-seek-hit">
+          <div class="fs-seek-track"><div class="fs-seek-fill" id="fs-seek-fill"></div></div>
+        </div>
+      </div>
     </div>
-    <div class="prog"><div class="prog-fill" id="fill"></div></div>
   </div>
+
   <script>
-    const t = window.__TAURI__;
-    if (t?.event?.listen) {
-      t.event.listen('overlay-data', (ev) => {
-        const d = ev.payload || {};
-        if (d.opacity != null) {
-          document.documentElement.style.setProperty('--ov-alpha', String(d.opacity));
+    (() => {
+      'use strict';
+
+      const FALLBACK_COVER = 'assets/images/nexory-icon.png';
+      const VALID_MODES = new Set(['disabled', 'card', 'island', 'docked', 'fullscreen']);
+      const VALID_POS = new Set([
+        'top-left', 'top-center', 'top-right',
+        'left-center', 'center', 'right-center',
+        'bottom-left', 'bottom-center', 'bottom-right',
+      ]);
+
+      const state = {
+        mode: 'card',
+        position: 'top-right',
+        border: 'default',
+        opacity: 0.88,
+        size: 100,
+        accent: '#ffffff',
+        font: 'YS Text',
+        title: 'Nexory',
+        artist: 'Ожидание трека...',
+        lyric: '',
+        cover: FALLBACK_COVER,
+        playing: false,
+        loading: false,
+        progress: 0,
+        currentTime: 0,
+        duration: 0,
+        repeatMode: 'none',
+        isShuffled: false,
+        volume: 1,
+        coverRgb: null,
+      };
+
+      const anim = {
+        displayedPct: 0,
+        targetPct: 0,
+        ratePctPerSec: 0,
+        lastUpdateAt: 0,
+        lastFrameAt: 0,
+        rafId: 0,
+        seeking: false,
+        lastLyric: '',
+        lastTrackSig: '',
+      };
+
+      let islandExpanded = false;
+      let collapseTimer = null;
+      let tauriListenerBound = false;
+      let lastExtractedCover = '';
+
+      const $ = (id) => document.getElementById(id);
+
+      const els = {
+        scaleWrap: $('ov-scale-wrap'),
+        stage: $('ov-stage'),
+        views: {
+          card: $('view-card'),
+          island: $('view-island'),
+          docked: $('view-docked'),
+          fullscreen: $('view-fullscreen'),
+        },
+        // Card
+        cardCover: $('card-cover-img'),
+        cardTitle: $('card-title'),
+        cardArtist: $('card-artist'),
+        cardLyric: $('card-lyric'),
+        cardEq: $('card-eq'),
+        cardFill: $('card-fill'),
+        // Island
+        islPillCover: $('isl-pill-cover-img'),
+        islPillTitle: $('isl-pill-title'),
+        islPillSub: $('isl-pill-sub'),
+        islEq: $('isl-eq'),
+        islExpTitle: $('isl-exp-title'),
+        islExpArtist: $('isl-exp-artist'),
+        islExpLyric: $('isl-exp-lyric'),
+        islExpTime: $('isl-exp-time'),
+        islExpCover: $('isl-exp-cover-img'),
+        islSeekHit: $('isl-seek-hit'),
+        islSeekFill: $('isl-seek-fill'),
+        btnRepeat: $('btn-repeat'),
+        repeatOneBadge: $('repeat-one-badge'),
+        btnPrev: $('btn-prev'),
+        btnPlay: $('btn-play'),
+        icoPlay: $('ico-play'),
+        icoPause: $('ico-pause'),
+        icoLoading: $('ico-loading'),
+        btnNext: $('btn-next'),
+        btnShuffle: $('btn-shuffle'),
+        // Docked
+        dockedFill: $('docked-fill'),
+        dockedCover: $('docked-cover-img'),
+        dockedTitle: $('docked-title'),
+        dockedArtist: $('docked-artist'),
+        dockedEq: $('docked-eq'),
+        // Fullscreen
+        fsCover: $('fs-cover-img'),
+        fsTitle: $('fs-title'),
+        fsArtist: $('fs-artist'),
+        fsTime: $('fs-time'),
+        fsLyric: $('fs-lyric'),
+        fsEq: $('fs-eq'),
+        fsSeekHit: $('fs-seek-hit'),
+        fsSeekFill: $('fs-seek-fill'),
+      };
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function fmtTime(sec) {
+        if (!Number.isFinite(sec) || sec <= 0) return '0:00';
+        const total = Math.floor(sec > 1e5 ? sec / 1000 : sec);
+        const m = Math.floor(total / 60);
+        const s = total % 60;
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+      }
+
+      function sanitizeFontName(raw) {
+        if (typeof raw !== 'string') return '';
+        return raw.replace(/['";{}()<>\\]/g, '').trim();
+      }
+
+      function sanitizeColor(raw) {
+        if (typeof raw !== 'string') return '';
+        const s = raw.trim();
+        if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+        if (/^(rgb|rgba|hsl|hsla)\([0-9.,%\s\/]+\)$/i.test(s)) return s;
+        return '';
+      }
+
+      function parseColorToRgb(colorStr) {
+        if (!colorStr) return null;
+        if (colorStr.startsWith('#')) {
+          let hex = colorStr.slice(1);
+          if (hex.length === 3) hex = hex.split('').map((c) => c + c).join('');
+          if (hex.length >= 6) {
+            const r = parseInt(hex.slice(0, 2), 16);
+            const g = parseInt(hex.slice(2, 4), 16);
+            const b = parseInt(hex.slice(4, 6), 16);
+            if ([r, g, b].every(Number.isFinite)) return `${r}, ${g}, ${b}`;
+          }
         }
-        document.getElementById('card').classList.toggle('idle', !d.playing);
-        if (d.title) document.getElementById('title').textContent = d.title;
-        const line = d.lyric || d.artist || '';
-        document.getElementById('sub').textContent = line;
-        if (d.cover) document.getElementById('cover').src = d.cover;
-        if (d.progress != null) {
-          document.getElementById('fill').style.width = `${Math.max(0, Math.min(100, d.progress))}%`;
+        const m = colorStr.match(/rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)/i);
+        if (m) return `${m[1]}, ${m[2]}, ${m[3]}`;
+        return null;
+      }
+
+      function getTauri() {
+        try {
+          return window.__TAURI__ || null;
+        } catch {
+          return null;
+        }
+      }
+
+      function invokeExpanded(expanded) {
+        try {
+          const t = getTauri();
+          if (t && t.core && typeof t.core.invoke === 'function') {
+            Promise.resolve(
+              t.core.invoke('set_overlay_expanded', { expanded: Boolean(expanded) })
+            ).catch(() => {});
+          }
+        } catch {}
+      }
+
+      function sendAction(action, value) {
+        const payload = value === undefined ? { action } : { action, value };
+        try {
+          const t = getTauri();
+          if (t && t.core && typeof t.core.invoke === 'function') {
+            const args = {
+              action: String(action),
+              value: value === undefined ? null : value,
+            };
+            Promise.resolve(t.core.invoke('overlay_action', args)).catch(() => {
+              try {
+                if (t.event && typeof t.event.emitTo === 'function') {
+                  Promise.resolve(t.event.emitTo('main', 'overlay-action', payload)).catch(() => {});
+                }
+              } catch {}
+            });
+            return;
+          }
+          if (t && t.event && typeof t.event.emitTo === 'function') {
+            Promise.resolve(t.event.emitTo('main', 'overlay-action', payload)).catch(() => {});
+          }
+        } catch {}
+      }
+
+      function extractCoverTint(url) {
+        if (!url || url === lastExtractedCover) return;
+        lastExtractedCover = url;
+        if (url === FALLBACK_COVER) {
+          state.coverRgb = null;
+          applyColors();
+          return;
+        }
+        try {
+          const img = new Image();
+          if (/^https?:\/\//i.test(url)) img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 16;
+              canvas.height = 16;
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              if (!ctx) return;
+              ctx.drawImage(img, 0, 0, 16, 16);
+              const data = ctx.getImageData(0, 0, 16, 16).data;
+              let rSum = 0;
+              let gSum = 0;
+              let bSum = 0;
+              let weightSum = 0;
+              for (let i = 0; i < data.length; i += 4) {
+                const r = data[i];
+                const g = data[i + 1];
+                const b = data[i + 2];
+                const a = data[i + 3];
+                if (a < 128) continue;
+                const max = Math.max(r, g, b);
+                const min = Math.min(r, g, b);
+                const sat = max > 0 ? (max - min) / max : 0;
+                const lum = (r + g + b) / (3 * 255);
+                if (lum < 0.08 || lum > 0.94) continue;
+                const w = 1 + sat * 3;
+                rSum += r * w;
+                gSum += g * w;
+                bSum += b * w;
+                weightSum += w;
+              }
+              if (weightSum > 0) {
+                const r = Math.round(clamp(rSum / weightSum, 40, 245));
+                const g = Math.round(clamp(gSum / weightSum, 40, 245));
+                const b = Math.round(clamp(bSum / weightSum, 40, 245));
+                state.coverRgb = `${r}, ${g}, ${b}`;
+              } else {
+                state.coverRgb = null;
+              }
+              applyColors();
+            } catch {
+              // Tainted canvas when cover host lacks CORS; ignore silently.
+              state.coverRgb = null;
+              applyColors();
+            }
+          };
+          img.onerror = () => {
+            state.coverRgb = null;
+            applyColors();
+          };
+          img.src = url;
+        } catch {
+          state.coverRgb = null;
+        }
+      }
+
+      function applyColors() {
+        const rootStyle = document.documentElement.style;
+        const accent = sanitizeColor(state.accent) || '#ffffff';
+        const accentRgb = parseColorToRgb(accent);
+        const glowRgb = state.coverRgb || accentRgb || '255, 255, 255';
+        const fillRgb = (accent.toLowerCase() !== '#ffffff' && accentRgb)
+          ? accentRgb
+          : (state.coverRgb || '255, 255, 255');
+
+        rootStyle.setProperty('--ov-accent', accent);
+        rootStyle.setProperty('--ov-glow-rgb', glowRgb);
+        rootStyle.setProperty('--ov-fill-rgb', fillRgb);
+      }
+
+      function applyProgressVisual(pct) {
+        const clamped = clamp(Number.isFinite(pct) ? pct : 0, 0, 100);
+        const widthStr = `${clamped.toFixed(3)}%`;
+        els.cardFill.style.width = widthStr;
+        els.islSeekFill.style.width = widthStr;
+        els.dockedFill.style.width = widthStr;
+        els.fsSeekFill.style.width = widthStr;
+
+        if (state.duration > 0) {
+          const curSec = (clamped / 100) * state.duration;
+          const timeText = `${fmtTime(curSec)} / ${fmtTime(state.duration)}`;
+          els.islExpTime.textContent = timeText;
+          els.fsTime.textContent = timeText;
+          els.fsTime.classList.remove('hidden');
+        } else {
+          els.islExpTime.textContent = `${Math.round(clamped)}%`;
+          els.fsTime.classList.add('hidden');
+        }
+      }
+
+      function stopProgressLoop() {
+        if (anim.rafId) {
+          cancelAnimationFrame(anim.rafId);
+          anim.rafId = 0;
+        }
+      }
+
+      function stepProgress(now) {
+        anim.rafId = 0;
+        if (!state.playing || state.mode === 'disabled' || anim.seeking) {
+          return;
+        }
+        const dt = anim.lastFrameAt ? Math.min(0.12, Math.max(0, (now - anim.lastFrameAt) / 1000)) : 0;
+        anim.lastFrameAt = now;
+
+        const sinceUpdate = (now - anim.lastUpdateAt) / 1000;
+        let expected = anim.targetPct;
+        if (state.duration > 0) {
+          const rate = 100 / state.duration;
+          expected = clamp(anim.targetPct + Math.min(1.5, sinceUpdate) * rate, 0, 100);
+          anim.displayedPct += rate * dt;
+          // Softly converge toward expected anchor without jumping
+          anim.displayedPct += (expected - anim.displayedPct) * Math.min(1, dt * 8);
+        } else {
+          expected = clamp(anim.targetPct + Math.min(0.75, sinceUpdate) * anim.ratePctPerSec, 0, 100);
+          anim.displayedPct += (expected - anim.displayedPct) * Math.min(1, dt * 10);
+        }
+
+        applyProgressVisual(anim.displayedPct);
+        anim.rafId = requestAnimationFrame(stepProgress);
+      }
+
+      function ensureProgressLoop() {
+        if (state.playing && state.mode !== 'disabled' && !anim.seeking && !anim.rafId) {
+          anim.lastFrameAt = performance.now();
+          anim.rafId = requestAnimationFrame(stepProgress);
+        } else if (!state.playing || state.mode === 'disabled') {
+          stopProgressLoop();
+        }
+      }
+
+      function setImgSrcSafe(imgEl, url) {
+        const target = url || FALLBACK_COVER;
+        if (imgEl.dataset.ovSrc === target) return;
+        imgEl.dataset.ovSrc = target;
+        imgEl.src = target;
+      }
+
+      function bindCoverFallback(imgEl) {
+        imgEl.addEventListener('error', () => {
+          if (imgEl.dataset.ovSrc !== FALLBACK_COVER) {
+            imgEl.dataset.ovSrc = FALLBACK_COVER;
+            imgEl.src = FALLBACK_COVER;
+          }
+        });
+      }
+
+      [els.cardCover, els.islPillCover, els.islExpCover, els.dockedCover, els.fsCover].forEach(bindCoverFallback);
+
+      function render() {
+        const rootStyle = document.documentElement.style;
+
+        // Typography
+        const cleanFont = sanitizeFontName(state.font);
+        const fontStack = (!cleanFont || cleanFont === 'YS Text')
+          ? "'YS Text', 'Segoe UI', system-ui, sans-serif"
+          : `'${cleanFont}', 'YS Text', 'Segoe UI', system-ui, sans-serif`;
+        rootStyle.setProperty('--ov-font', fontStack);
+
+        // Opacity, scale, colors
+        const alpha = clamp(Number(state.opacity), 0.15, 1);
+        rootStyle.setProperty('--ov-alpha', String(alpha));
+        rootStyle.setProperty('--ov-opacity', String(clamp(0.4 + alpha * 0.6, 0.25, 1)));
+        rootStyle.setProperty('--ov-scale', String(state.size));
+        applyColors();
+
+        // Attributes
+        els.stage.dataset.pos = state.position;
+        els.stage.dataset.border = state.border;
+        els.stage.dataset.mode = state.mode;
+
+        // Mode visibility
+        if (state.mode === 'disabled') {
+          els.scaleWrap.classList.add('hidden');
+          stopProgressLoop();
+          if (islandExpanded) {
+            islandExpanded = false;
+            els.views.island.classList.remove('expanded');
+            invokeExpanded(false);
+          }
+          return;
+        }
+        els.scaleWrap.classList.remove('hidden');
+
+        Object.entries(els.views).forEach(([key, el]) => {
+          el.classList.toggle('hidden', key !== state.mode);
+          el.classList.toggle('is-idle', !state.playing);
+        });
+
+        if (state.mode !== 'island' && islandExpanded) {
+          islandExpanded = false;
+          els.views.island.classList.remove('expanded');
+          invokeExpanded(false);
+        }
+
+        const title = state.title || 'Nexory';
+        const artist = state.artist || '';
+        const lyric = state.lyric || '';
+        const cover = state.cover || FALLBACK_COVER;
+
+        // Covers & tint extraction
+        setImgSrcSafe(els.cardCover, cover);
+        setImgSrcSafe(els.islPillCover, cover);
+        setImgSrcSafe(els.islExpCover, cover);
+        setImgSrcSafe(els.dockedCover, cover);
+        setImgSrcSafe(els.fsCover, cover);
+        extractCoverTint(cover);
+
+        // Card mode
+        els.cardTitle.textContent = title;
+        els.cardArtist.textContent = artist || (state.playing ? '' : 'Пауза');
+        if (lyric) {
+          els.cardLyric.textContent = lyric;
+          els.cardLyric.classList.remove('hidden');
+        } else {
+          els.cardLyric.textContent = '';
+          els.cardLyric.classList.add('hidden');
+        }
+        els.cardEq.classList.toggle('paused', !state.playing);
+
+        // Island mode
+        els.islPillTitle.textContent = title;
+        if (lyric || artist) {
+          els.islPillSub.textContent = lyric || artist;
+          els.islPillSub.classList.remove('hidden');
+        } else {
+          els.islPillSub.classList.add('hidden');
+        }
+        els.islEq.classList.toggle('paused', !state.playing);
+
+        els.islExpTitle.textContent = title;
+        els.islExpArtist.textContent = artist || 'Nexory';
+        if (lyric) {
+          els.islExpLyric.textContent = lyric;
+          els.islExpLyric.classList.remove('hidden');
+        } else {
+          els.islExpLyric.textContent = '';
+          els.islExpLyric.classList.add('hidden');
+        }
+
+        // Island transport state
+        els.icoLoading.classList.toggle('hidden', !state.loading);
+        els.icoPause.classList.toggle('hidden', state.loading || !state.playing);
+        els.icoPlay.classList.toggle('hidden', state.loading || state.playing);
+
+        const repActive = state.repeatMode === 'all' || state.repeatMode === 'one';
+        els.btnRepeat.classList.toggle('is-active', repActive);
+        els.repeatOneBadge.classList.toggle('hidden', state.repeatMode !== 'one');
+        els.btnShuffle.classList.toggle('is-active', Boolean(state.isShuffled));
+
+        // Docked mode
+        els.dockedTitle.textContent = title;
+        els.dockedArtist.textContent = lyric || artist || 'Nexory';
+        els.dockedEq.classList.toggle('paused', !state.playing);
+
+        // Fullscreen mode
+        els.fsTitle.textContent = title;
+        els.fsArtist.textContent = artist;
+        const fsLine = lyric || artist || 'Ожидание трека...';
+        if (fsLine !== anim.lastLyric) {
+          anim.lastLyric = fsLine;
+          els.fsLyric.textContent = fsLine;
+          els.fsLyric.classList.remove('lyric-anim');
+          void els.fsLyric.offsetWidth;
+          els.fsLyric.classList.add('lyric-anim');
+        }
+        els.fsEq.classList.toggle('paused', !state.playing);
+
+        applyProgressVisual(anim.displayedPct);
+        ensureProgressLoop();
+      }
+
+      function applyPayload(raw) {
+        if (!raw || typeof raw !== 'object') return;
+        const now = performance.now();
+
+        if (raw.enabled === false) {
+          state.mode = 'disabled';
+        } else if (typeof raw.mode === 'string' && VALID_MODES.has(raw.mode)) {
+          state.mode = raw.mode;
+        }
+
+        if (typeof raw.position === 'string' && VALID_POS.has(raw.position)) {
+          state.position = raw.position;
+        }
+
+        if (raw.border === 'pill' || raw.border === 'default') {
+          state.border = raw.border;
+        }
+
+        if (raw.opacity != null && Number.isFinite(Number(raw.opacity))) {
+          const op = Number(raw.opacity);
+          state.opacity = clamp(op > 1 ? op / 100 : op, 0.15, 1);
+        }
+
+        if (raw.size != null && Number.isFinite(Number(raw.size))) {
+          const sz = Number(raw.size);
+          state.size = clamp(sz > 3 ? sz / 100 : sz, 0.5, 1.5);
+        }
+
+        if (typeof raw.accent === 'string' && raw.accent.trim()) {
+          state.accent = raw.accent.trim();
+        }
+
+        if (typeof raw.font === 'string' && raw.font.trim()) {
+          state.font = raw.font.trim();
+        }
+
+        if (typeof raw.title === 'string') state.title = raw.title;
+        if (typeof raw.artist === 'string') state.artist = raw.artist;
+        if (typeof raw.lyric === 'string') state.lyric = raw.lyric;
+        if (typeof raw.cover === 'string') state.cover = raw.cover || FALLBACK_COVER;
+
+        if (typeof raw.playing === 'boolean') state.playing = raw.playing;
+        else if (typeof raw.isPlaying === 'boolean') state.playing = raw.isPlaying;
+
+        if (typeof raw.loading === 'boolean') state.loading = raw.loading;
+        else if (typeof raw.isLoading === 'boolean') state.loading = raw.isLoading;
+
+        if (typeof raw.repeatMode === 'string') state.repeatMode = raw.repeatMode;
+        if (typeof raw.isShuffled === 'boolean') state.isShuffled = raw.isShuffled;
+        else if (typeof raw.shuffle === 'boolean') state.isShuffled = raw.shuffle;
+
+        if (raw.volume != null && Number.isFinite(Number(raw.volume))) {
+          const v = Number(raw.volume);
+          state.volume = clamp(v > 1 ? v / 100 : v, 0, 1);
+        }
+
+        if (raw.duration != null && Number.isFinite(Number(raw.duration))) {
+          state.duration = Math.max(0, Number(raw.duration));
+        }
+        if (raw.currentTime != null && Number.isFinite(Number(raw.currentTime))) {
+          state.currentTime = Math.max(0, Number(raw.currentTime));
+        }
+
+        const trackSig = `${state.title}::${state.artist}`;
+        const trackChanged = trackSig !== anim.lastTrackSig;
+        anim.lastTrackSig = trackSig;
+
+        let nextPct = null;
+        if (raw.progress != null && Number.isFinite(Number(raw.progress))) {
+          nextPct = clamp(Number(raw.progress), 0, 100);
+        } else if (state.duration > 0 && raw.currentTime != null) {
+          nextPct = clamp((state.currentTime / state.duration) * 100, 0, 100);
+        }
+
+        if (nextPct !== null && !anim.seeking) {
+          const dtSec = anim.lastUpdateAt ? (now - anim.lastUpdateAt) / 1000 : 0;
+          if (dtSec > 0.08 && dtSec < 2.5 && !trackChanged && nextPct >= anim.targetPct) {
+            anim.ratePctPerSec = clamp((nextPct - anim.targetPct) / dtSec, 0, 5);
+          } else if (trackChanged || nextPct < anim.targetPct) {
+            anim.ratePctPerSec = state.duration > 0 ? 100 / state.duration : 0;
+          }
+          anim.targetPct = nextPct;
+          anim.lastUpdateAt = now;
+          if (trackChanged || !state.playing || Math.abs(nextPct - anim.displayedPct) > 4) {
+            anim.displayedPct = nextPct;
+          }
+        }
+
+        render();
+      }
+
+      // Island hover expand / collapse with 120ms anti-flicker debounce
+      els.views.island.addEventListener('mouseenter', () => {
+        if (state.mode !== 'island') return;
+        if (collapseTimer) {
+          clearTimeout(collapseTimer);
+          collapseTimer = null;
+        }
+        if (!islandExpanded) {
+          islandExpanded = true;
+          els.views.island.classList.add('expanded');
+          invokeExpanded(true);
         }
       });
-    }
+
+      els.views.island.addEventListener('mouseleave', () => {
+        if (state.mode !== 'island') return;
+        if (collapseTimer) clearTimeout(collapseTimer);
+        collapseTimer = setTimeout(() => {
+          collapseTimer = null;
+          if (anim.seeking) return;
+          if (islandExpanded) {
+            islandExpanded = false;
+            els.views.island.classList.remove('expanded');
+            invokeExpanded(false);
+          }
+        }, 120);
+      });
+
+      // Transport controls inside Island
+      els.btnRepeat.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendAction('cycle-repeat');
+      });
+      els.btnPrev.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendAction('prev');
+      });
+      els.btnPlay.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendAction('toggle');
+      });
+      els.btnNext.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendAction('next');
+      });
+      els.btnShuffle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendAction('toggle-shuffle');
+      });
+
+      // Interactive seekbar wiring (Island + Fullscreen HUD)
+      function wireSeekbar(hitEl) {
+        const computeRatio = (clientX) => {
+          const rect = hitEl.getBoundingClientRect();
+          if (!rect.width) return 0;
+          return clamp((clientX - rect.left) / rect.width, 0, 1);
+        };
+
+        hitEl.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          anim.seeking = true;
+          try { hitEl.setPointerCapture(e.pointerId); } catch {}
+          const ratio = computeRatio(e.clientX);
+          anim.displayedPct = ratio * 100;
+          anim.targetPct = anim.displayedPct;
+          applyProgressVisual(anim.displayedPct);
+        });
+
+        hitEl.addEventListener('pointermove', (e) => {
+          if (!anim.seeking) return;
+          const ratio = computeRatio(e.clientX);
+          anim.displayedPct = ratio * 100;
+          anim.targetPct = anim.displayedPct;
+          applyProgressVisual(anim.displayedPct);
+        });
+
+        const finishSeek = (e) => {
+          if (!anim.seeking) return;
+          anim.seeking = false;
+          try { hitEl.releasePointerCapture(e.pointerId); } catch {}
+          const ratio = computeRatio(e.clientX);
+          anim.displayedPct = ratio * 100;
+          anim.targetPct = anim.displayedPct;
+          anim.lastUpdateAt = performance.now();
+          applyProgressVisual(anim.displayedPct);
+          sendAction('seek', Number(ratio.toFixed(4)));
+          ensureProgressLoop();
+          if (state.mode === 'island' && islandExpanded && !els.views.island.matches(':hover')) {
+            if (collapseTimer) clearTimeout(collapseTimer);
+            collapseTimer = setTimeout(() => {
+              collapseTimer = null;
+              if (!anim.seeking && islandExpanded && !els.views.island.matches(':hover')) {
+                islandExpanded = false;
+                els.views.island.classList.remove('expanded');
+                invokeExpanded(false);
+              }
+            }, 120);
+          }
+        };
+
+        hitEl.addEventListener('pointerup', finishSeek);
+        hitEl.addEventListener('pointercancel', finishSeek);
+      }
+
+      wireSeekbar(els.islSeekHit);
+      wireSeekbar(els.fsSeekHit);
+
+      // Volume wheel support when hovering interactive island
+      els.views.island.addEventListener('wheel', (e) => {
+        if (state.mode !== 'island') return;
+        e.preventDefault();
+        const step = e.deltaY > 0 ? -0.05 : 0.05;
+        state.volume = clamp(state.volume + step, 0, 1);
+        sendAction('volume', Number(state.volume.toFixed(2)));
+      }, { passive: false });
+
+      // Tauri IPC binding with safe async retry while __TAURI__ initializes
+      function bindTauriListeners() {
+        if (tauriListenerBound) return true;
+        const t = getTauri();
+        if (!t || !t.event || typeof t.event.listen !== 'function') return false;
+        tauriListenerBound = true;
+        try {
+          Promise.resolve(
+            t.event.listen('overlay-data', (ev) => applyPayload(ev && ev.payload))
+          )
+            .then(() => {
+              sendAction('ready', null);
+            })
+            .catch(() => {});
+          Promise.resolve(
+            t.event.listen('overlay-state-changed', (ev) => {
+              const p = ev && ev.payload;
+              if (p && p.active === false) {
+                els.scaleWrap.classList.add('hidden');
+                stopProgressLoop();
+              } else if (p && p.active === true && state.mode !== 'disabled') {
+                els.scaleWrap.classList.remove('hidden');
+                ensureProgressLoop();
+              }
+            })
+          ).catch(() => {});
+        } catch {}
+        return true;
+      }
+
+      if (!bindTauriListeners()) {
+        let attempts = 0;
+        const waitTimer = setInterval(() => {
+          attempts += 1;
+          if (bindTauriListeners() || attempts >= 100) {
+            clearInterval(waitTimer);
+          }
+        }, 50);
+      }
+
+      render();
+    })();
   </script>
 </body>
 </html>

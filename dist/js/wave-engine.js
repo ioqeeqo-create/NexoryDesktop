@@ -13,6 +13,10 @@ const DotifyWaveEngine = (() => {
     { id: 'summer', label: 'Лето', tint: '#D9C494' },
     { id: 'niche', label: 'Нишевое', tint: '#B4B99A' },
     { id: 'iceberg', label: 'Айсберг', tint: '#ADD2D6' },
+    { id: 'unknown', label: 'Незнакомое', tint: '#A6B5C9' },
+    { id: 'workout', label: 'Энергия', tint: '#E3AE8C' },
+    { id: 'study', label: 'Учёба', tint: '#B6C9A9' },
+    { id: 'winter', label: 'Зимнее', tint: '#BFD8EA' },
   ];
 
   const PARAMS = ['tempo', 'drift', 'breath', 'twist', 'tilt', 'power', 'bend', 'cut', 'grain', 'fall', 'ripple', 'height', 'pulse', 'bridge'];
@@ -30,6 +34,10 @@ const DotifyWaveEngine = (() => {
     summer: { tempo: .78, drift: .38, breath: .22, twist: .18, tilt: -.1, power: 2, bend: .24, cut: 0, grain: 0, fall: 0, ripple: .1, height: 1.44, pulse: .13, bridge: .2, lobes: [[-.96, .2, .38, .29, 1], [-.48, -.08, .44, .36, 1], [.02, -.12, .46, .39, 1], [.55, .1, .42, .33, 1], [.99, .21, .3, .25, 1], [.35, -.35, .28, .21, .37]] },
     niche: { tempo: .87, drift: .43, breath: .21, twist: .24, tilt: .08, power: 2.6, bend: .27, cut: .28, grain: .18, fall: 0, ripple: .1, height: 1.42, pulse: .15, bridge: .04, lobes: [[-1, -.17, .27, .28, 1], [-.56, .23, .33, .27, 1], [-.12, -.2, .38, .38, 1], [.39, .25, .31, .29, 1], [.92, -.1, .31, .3, 1], [.55, -.39, .24, .21, .55]] },
     iceberg: { tempo: .44, drift: .2, breath: .15, twist: .1, tilt: -.17, power: 3.2, bend: .13, cut: .16, grain: 0, fall: 0, ripple: .025, height: 1.56, pulse: .07, bridge: .1, lobes: [[-.93, .19, .35, .23, 1], [-.5, -.08, .4, .3, 1], [-.04, -.25, .35, .34, 1], [.43, .06, .4, .3, 1], [.94, .22, .34, .22, 1], [.28, -.42, .23, .18, .38]] },
+    unknown: { tempo: .72, drift: .39, breath: .2, twist: .22, tilt: .12, power: 2.4, bend: .24, cut: .22, grain: .12, fall: 0, ripple: .13, height: 1.46, pulse: .16, bridge: .08, lobes: [[-.95, -.12, .32, .3, 1], [-.52, .18, .36, .31, 1], [-.06, -.15, .39, .36, 1], [.44, .2, .34, .32, 1], [.93, -.08, .3, .27, 1], [.42, -.38, .25, .21, .45]] },
+    workout: { tempo: 1.52, drift: .34, breath: .28, twist: .19, tilt: -.1, power: 2.8, bend: .26, cut: 0, grain: 0, fall: 0, ripple: .22, height: 1.43, pulse: .32, bridge: .14, lobes: [[-.96, .18, .32, .29, 1], [-.53, -.22, .35, .38, 1], [-.04, .21, .37, .32, 1], [.41, -.2, .34, .39, 1], [.9, .14, .34, .3, 1], [.08, -.42, .23, .2, .38]] },
+    study: { tempo: .58, drift: .19, breath: .14, twist: .06, tilt: -.03, power: 2.4, bend: .12, cut: 0, grain: 0, fall: 0, ripple: .05, height: 1.54, pulse: .07, bridge: .16, lobes: [[-.94, .06, .45, .2, 1], [-.48, -.03, .48, .24, 1], [0, .04, .49, .25, 1], [.48, -.03, .47, .24, 1], [.94, .07, .41, .19, 1], [.14, -.22, .22, .15, .1]] },
+    winter: { tempo: .42, drift: .21, breath: .16, twist: .11, tilt: -.14, power: 3.4, bend: .14, cut: .12, grain: .06, fall: .16, ripple: .04, height: 1.55, pulse: .08, bridge: .11, lobes: [[-.91, .16, .36, .24, 1], [-.48, -.06, .41, .31, 1], [-.02, -.2, .37, .35, 1], [.45, .07, .39, .3, 1], [.93, .21, .33, .22, 1], [.24, -.4, .24, .18, .35]] },
   };
 
   const BUCKETS = 64;
@@ -257,5 +265,14 @@ const DotifyWaveEngine = (() => {
     return { setMood, setScattered, resize };
   }
 
-  return { MOODS, mount };
+  function getMood(id) {
+    return MOODS.find((m) => m.id === id) || MOODS[0];
+  }
+
+  return { MOODS, WAVE_MOODS: MOODS, SHAPES, getMood, mount };
 })();
+
+if (typeof window !== 'undefined') {
+  window.DotifyWaveEngine = DotifyWaveEngine;
+  window.WAVE_MOODS = DotifyWaveEngine.MOODS;
+}

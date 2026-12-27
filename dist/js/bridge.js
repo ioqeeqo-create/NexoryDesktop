@@ -43,7 +43,9 @@ window.NexoryDesktop = (() => {
 
   return {
     isNative: () => Boolean(getTauri()?.core?.invoke),
-    winAction: (action) => invoke('win_action', { action }),
+    winAction: (action, arg) => invoke('win_action', { action: arg != null ? `${action}:${arg}` : action }),
+    setAlwaysOnTop: (enabled) => invoke('win_action', { action: `set-always-on-top:${Boolean(enabled)}` }),
+    getAlwaysOnTop: () => invoke('win_action', { action: 'get-always-on-top' }),
     setTrayBehavior: (minimizeToTray) => invoke('set_tray_behavior', { minimizeToTray: Boolean(minimizeToTray) }),
     httpRequest,
 
@@ -76,11 +78,19 @@ window.NexoryDesktop = (() => {
     testProxy: (proxyUrl) => invoke('test_proxy', { proxyUrl: String(proxyUrl || '') }),
     discordUpdate: (req) => invoke('discord_update', { req }),
     setGlobalHotkeys: (bindings) => invoke('set_global_hotkeys', { bindings }),
-    setOverlay: (cfg) => invoke('set_overlay', { cfg }),
+    setOverlay: (cfg) => invoke('set_overlay', { cfg: cfg || {} }),
+    setOverlayExpanded: (expanded) => invoke('set_overlay_expanded', { expanded: Boolean(expanded) }),
+    sendOverlayAction: (action, value = null) => invoke('overlay_action', {
+      action: String(action || ''),
+      value: value != null && Number.isFinite(Number(value)) ? Number(value) : null,
+    }),
     overlayUpdate: (payload) => invoke('overlay_update', { payload }),
 
     // Events
     onMediaKey: (cb) => listen('media-key', cb),
+    onTrayAction: (cb) => listen('tray-action', cb),
+    onOverlayAction: (cb) => listen('overlay-action', cb),
+    onAlwaysOnTop: (cb) => listen('always-on-top', cb),
     onFilesDropped: (cb) => listen('files-dropped', cb),
   };
 })();

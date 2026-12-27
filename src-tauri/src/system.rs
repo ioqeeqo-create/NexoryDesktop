@@ -1,6 +1,6 @@
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
 use winreg::enums::*;
@@ -143,15 +143,51 @@ pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, Str
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayConfig {
-    pub enabled: bool,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub mode: String, // disabled | card | island | docked | fullscreen
     #[serde(default = "default_pos")]
-    pub position: String, // top-right | top-left | bottom-right | bottom-left
+    pub position: String, // top-left | top-center | top-right | left-center | center | right-center | bottom-left | bottom-center | bottom-right
     #[serde(default = "default_opacity")]
     pub opacity: f64,
-    #[serde(default = "default_w")]
-    pub width: f64,
-    #[serde(default = "default_h")]
-    pub height: f64,
+    #[serde(default = "default_size")]
+    pub size: f64, // scale 0.5..1.5
+    #[serde(default, alias = "width")]
+    pub w: Option<f64>,
+    #[serde(default, alias = "height")]
+    pub h: Option<f64>,
+    #[serde(default = "default_border")]
+    pub border: String, // default | pill
+    #[serde(default)]
+    pub follow: bool,
+}
+
+impl OverlayConfig {
+    pub fn effective_mode(&self) -> &str {
+        if self.enabled == Some(false) {
+            return "disabled";
+        }
+        match self.mode.trim() {
+            "disabled" => "disabled",
+            "card" => "card",
+            "island" => "island",
+            "docked" => "docked",
+            "fullscreen" => "fullscreen",
+            "" => {
+                if self.enabled == Some(true) {
+                    "card"
+                } else {
+                    "disabled"
+                }
+            }
+            _ => "card",
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.effective_mode() != "disabled"
+    }
 }
 
 fn default_pos() -> String {
@@ -160,23 +196,124 @@ fn default_pos() -> String {
 fn default_opacity() -> f64 {
     0.88
 }
-fn default_w() -> f64 {
-    340.0
+fn default_size() -> f64 {
+    1.0
 }
-fn default_h() -> f64 {
-    64.0
+fn default_border() -> String {
+    "default".into()
+}
+
+fn compute_overlay_geometry(
+    cfg: &OverlayConfig,
+    expanded: bool,
+    mon: Option<&tauri::Monitor>,
+) -> (f64, f64, f64, f64) {
+    let mode = cfg.effective_mode();
+    let scale = if cfg.size.is_finite() && cfg.size > 0.0 {
+        cfg.size.clamp(0.5, 1.5)
+    } else {
+        1.0
+    };
+
+    let (mon_x, _mon_y, sw, wa_x, wa_y, wa_w, wa_h) = if let Some(m) = mon {
+        let sf = m.scale_factor();
+        let sw = (m.size().width as f64) / sf;
+        let sh = (m.size().height as f64) / sf;
+        let mon_x = (m.position().x as f64) / sf;
+        let mon_y = (m.position().y as f64) / sf;
+        let wa = m.work_area();
+        let wa_x = (wa.position.x as f64) / sf;
+        let wa_y = (wa.position.y as f64) / sf;
+        let wa_w = (wa.size.width as f64) / sf;
+        let wa_h = (wa.size.height as f64) / sf;
+        let wa_w = if wa_w > 0.0 { wa_w } else { sw };
+        let wa_h = if wa_h > 0.0 { wa_h } else { (sh - 48.0).max(200.0) };
+        (mon_x, mon_y, sw, wa_x, wa_y, wa_w, wa_h)
+    } else {
+        (0.0, 0.0, 1920.0, 0.0, 0.0, 1920.0, 1032.0)
+    };
+
+    let (w, h) = match mode {
+        "island" => {
+            let (bw, bh) = if expanded { (320.0, 136.0) } else { (248.0, 48.0) };
+            ((bw * scale).round(), (bh * scale).round())
+        }
+        "docked" => ((320.0 * scale).round(), (44.0 * scale).round()),
+        "fullscreen" => (sw.round(), (72.0 * scale).round()),
+        _ => {
+            let bw = cfg.w.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(340.0).clamp(220.0, 600.0);
+            let bh = cfg.h.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(68.0).clamp(44.0, 180.0);
+            ((bw * scale).round(), (bh * scale).round())
+        }
+    };
+
+    let pos = cfg.position.as_str();
+    let (x, y) = match mode {
+        "fullscreen" => {
+            let y = match pos {
+                "bottom-left" | "bottom-center" | "bottom-right" => wa_y + wa_h - h,
+                "left-center" | "center" | "right-center" => wa_y + (wa_h - h) / 2.0,
+                _ => wa_y,
+            };
+            (mon_x, y)
+        }
+        "docked" => match pos {
+            "top-left" => (wa_x + 18.0, wa_y),
+            "top-center" => (wa_x + (wa_w - w) / 2.0, wa_y),
+            "top-right" => (wa_x + wa_w - w - 18.0, wa_y),
+            "left-center" => (wa_x, wa_y + (wa_h - h) / 2.0),
+            "center" => (wa_x + (wa_w - w) / 2.0, wa_y + (wa_h - h) / 2.0),
+            "right-center" => (wa_x + wa_w - w, wa_y + (wa_h - h) / 2.0),
+            "bottom-left" => (wa_x + 18.0, wa_y + wa_h - h),
+            "bottom-center" => (wa_x + (wa_w - w) / 2.0, wa_y + wa_h - h),
+            "bottom-right" => (wa_x + wa_w - w - 18.0, wa_y + wa_h - h),
+            _ => (wa_x + wa_w - w - 18.0, wa_y),
+        },
+        _ => {
+            let pad = 18.0;
+            let x = match pos {
+                "top-left" | "left-center" | "bottom-left" => wa_x + pad,
+                "top-center" | "center" | "bottom-center" => wa_x + (wa_w - w) / 2.0,
+                _ => wa_x + wa_w - w - pad,
+            };
+            let y = match pos {
+                "top-left" | "top-center" | "top-right" => wa_y + pad,
+                "left-center" | "center" | "right-center" => wa_y + (wa_h - h) / 2.0,
+                "bottom-left" | "bottom-center" | "bottom-right" => wa_y + wa_h - h - pad,
+                _ => wa_y + pad,
+            };
+            (x, y)
+        }
+    };
+
+    (w, h, x.round(), y.round())
+}
+
+static OVERLAY_OP_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+
+pub fn hide_overlay(app: &tauri::AppHandle) -> Result<(), String> {
+    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    if let Some(w) = app.get_webview_window("overlay") {
+        let _ = w.hide();
+    }
+    Ok(())
 }
 
 pub fn apply_overlay(app: &tauri::AppHandle, cfg: &OverlayConfig) -> Result<(), String> {
-    if !cfg.enabled {
-        if let Some(w) = app.get_webview_window("overlay") {
-            let _ = w.hide();
-        }
-        return Ok(());
+    if !cfg.is_active() {
+        return hide_overlay(app);
     }
 
-    let w = cfg.width.clamp(240.0, 520.0);
-    let h = cfg.height.clamp(48.0, 120.0);
+    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    let mode = cfg.effective_mode();
+    let scale = if cfg.size.is_finite() && cfg.size > 0.0 {
+        cfg.size.clamp(0.5, 1.5)
+    } else {
+        1.0
+    };
+
+    let mon = app.primary_monitor().ok().flatten();
+    let (w, h, x, y) = compute_overlay_geometry(cfg, false, mon.as_ref());
 
     let win = if let Some(existing) = app.get_webview_window("overlay") {
         existing
@@ -184,40 +321,62 @@ pub fn apply_overlay(app: &tauri::AppHandle, cfg: &OverlayConfig) -> Result<(), 
         WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
             .title("Nexory Overlay")
             .inner_size(w, h)
+            .position(x, y)
             .decorations(false)
             .transparent(true)
+            .shadow(false)
+            .background_color(tauri::window::Color(0, 0, 0, 0))
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(false)
             .focused(false)
+            .visible(false)
             .build()
             .map_err(|e| e.to_string())?
     };
 
+    let _ = win.set_shadow(false);
     let _ = win.set_size(LogicalSize::new(w, h));
+    let _ = win.set_position(LogicalPosition::new(x, y));
     let _ = win.set_always_on_top(true);
-    let _ = win.set_ignore_cursor_events(true);
+    let _ = win.set_ignore_cursor_events(mode != "island");
 
-    // Position on primary monitor
-    if let Ok(Some(mon)) = win.primary_monitor() {
-        let sf = mon.scale_factor();
-        let sw = (mon.size().width as f64) / sf;
-        let sh = (mon.size().height as f64) / sf;
-        let pad = 18.0;
-        let (x, y) = match cfg.position.as_str() {
-            "top-left" => (pad, pad),
-            "bottom-left" => (pad, sh - h - 56.0),
-            "bottom-right" => (sw - w - pad, sh - h - 56.0),
-            _ => (sw - w - pad, pad),
-        };
-        let _ = win.set_position(LogicalPosition::new(x, y));
+    if !win.is_visible().unwrap_or(false) {
+        let _ = win.show();
     }
-
-    let _ = win.show();
     let _ = app.emit_to(
         "overlay",
         "overlay-data",
-        serde_json::json!({ "opacity": cfg.opacity }),
+        serde_json::json!({
+            "opacity": cfg.opacity,
+            "mode": mode,
+            "position": cfg.position,
+            "size": scale,
+            "border": cfg.border,
+        }),
     );
+    Ok(())
+}
+
+pub fn set_overlay_expanded(
+    app: &tauri::AppHandle,
+    cfg: &OverlayConfig,
+    expanded: bool,
+) -> Result<(), String> {
+    if cfg.effective_mode() != "island" {
+        return Ok(());
+    }
+    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    let Some(win) = app.get_webview_window("overlay") else {
+        return Ok(());
+    };
+    let mon = win
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (w, h, x, y) = compute_overlay_geometry(cfg, expanded, mon.as_ref());
+    let _ = win.set_size(LogicalSize::new(w, h));
+    let _ = win.set_position(LogicalPosition::new(x, y));
     Ok(())
 }

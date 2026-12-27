@@ -5,18 +5,6 @@
   const qsa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
   const FALLBACK_ART = 'assets/images/nexory-icon.png';
-  const FONTS = [
-    { id: 'MedeoSans', label: 'Medeo Sans' },
-    { id: 'MedeoMono', label: 'Medeo Mono' },
-    { id: 'MedeoPixel', label: 'Medeo Pixel' },
-    { id: 'Inter Variable', label: 'Inter' },
-    { id: 'Caveat', label: 'Caveat' },
-    { id: 'Lobster', label: 'Lobster' },
-    { id: 'Amatic SC', label: 'Amatic SC' },
-    { id: 'Russo One', label: 'Russo One' },
-    { id: 'Press Start 2P', label: 'Pixel 2P' },
-    { id: 'Pacifico', label: 'Pacifico' },
-  ];
   const SEEK_STYLES = [
     { id: 'classic', label: 'Классический' },
     { id: 'thin', label: 'Тонкий' },
@@ -76,41 +64,67 @@
   const st = {
     view: 'home',
     searchSource: 'yandex',
-    searchData: { tracks: [], albums: [], artists: [] },
+    searchType: 'all', // all | tracks | albums | artists | playlists
+    searchData: { tracks: [], albums: [], artists: [], playlists: [] },
     libTab: 'all',
     libSort: 'newest',
     libFilterText: '',
     libFilterSrc: 'all',
-    detail: null, // { type: 'favorites'|'offline'|'playlist'|'album'|'artist', id, title, sub, cover, tracks }
+    detail: null,
     queue: [],
     queueIdx: -1,
     queueContext: 'Очередь воспроизведения',
     isWaveQueue: false,
-    repeat: 'off',
+    repeat: 'off', // off | all | one
     shuffle: false,
+    shuffledNextIdx: -1,
     waveTracks: [],
+    ymReleases: [],
+    ymCharts: [],
     fpOpen: false,
     lyricsOpen: false,
     lyricsCache: new Map(),
-    activeLyrics: null,
-    activeLyricIdx: -1,
-    activeLyricText: '',
-    pendingAddTrack: null,
+    smoothAnchorAudio: 0,
+    smoothAnchorPerf: 0,
+    lastAnimFrame: 0,
+    pendingAddTrack: null, // track or Array<track>
     plModalMode: null,
     plModalTab: 'create',
     plModalCoverPath: '',
+    plRenameId: null,
     activeSettingsPane: 'general',
     waveEngine: null,
     seekScrubbing: false,
     seekBarsCache: new Map(),
     toastTimer: null,
     lastVolume: 0.9,
-    crossfadeTriggered: false,
-    recordingHotkey: null,
+
+    // Per-deck monotonic crossfade & gapless state machine (SPEC.md §3.2)
+    deckSeqCounter: 0,
+    autoAdvanceFiredDeckSeq: 0,
+    endedFallbackFiredDeckSeq: 0,
+    nextInFlight: false,
+    nextGen: 0,
+    lastSeekAt: 0,
+    loadingTrack: false,
+    loadSeq: 0,
+    standbyPreload: null, // { trackKey, playableUrl, ready }
+    preloadInFlightKey: null,
+
+    // Per-track FX baseline & audio device tracking
+    baselineFx: null,
+    baselineLyricsOffsetMs: null,
+    knownOutputDevices: [],
+    sessionSaveTimer: null,
+    lastSessionSaveAt: 0,
+    adaptCoverSeq: 0,
+    lastTrackUiKey: '',
+
     dragQueueIdx: -1,
     lastOverlayPush: 0,
     lastDiscordKey: '',
     winFocused: true,
+    sysThemeBound: false,
   };
 
   // ===== UTILITIES =====
@@ -135,6 +149,7 @@
   }
   function toast(msg) {
     const el = $('toast');
+    if (!el) return;
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(st.toastTimer);
@@ -144,6 +159,11 @@
     if (!track) return false;
     const k = trackKey(track);
     return (NexoryStore.get().likes || []).some((x) => trackKey(x) === k);
+  }
+  function isDisliked(track) {
+    if (!track) return false;
+    const k = trackKey(track);
+    return (NexoryStore.get().dislikes || []).some((x) => trackKey(x) === k);
   }
   function isCached(track) {
     if (!track) return false;
@@ -187,23 +207,135 @@
     return Array.from(map.values());
   }
 
+  function recordSeekTime() {
+    st.lastSeekAt = Date.now();
+  }
+
+  function invalidateStandbyPreload() {
+    st.standbyPreload = null;
+    st.preloadInFlightKey = null;
+    st.shuffledNextIdx = -1;
+    AudioFX.resetStandbyDeck();
+  }
+
+  function applyZoomScale() {
+    if (document.body.classList.contains('mini-mode')) {
+      document.body.style.zoom = '';
+      return;
+    }
+    const cfg = NexoryStore.get();
+    const isMax = window.innerWidth >= (window.screen.availWidth - 20) && window.innerHeight >= (window.screen.availHeight - 48);
+    const fsScale = cfg.scaleFullscreen && cfg.scaleFullscreen !== 'auto' ? Number(cfg.scaleFullscreen) : null;
+    const scalePct = (isMax && fsScale) ? fsScale : (Number(cfg.scaleWindowed) || 100);
+    document.body.style.zoom = scalePct === 100 ? '' : `${scalePct}%`;
+  }
+
+  // ===== STARTUP SESSION PERSISTENCE =====
+  function saveLastSession(force = false) {
+    const now = Date.now();
+    if (!force && now - st.lastSessionSaveAt < 3500) {
+      if (!st.sessionSaveTimer) {
+        st.sessionSaveTimer = setTimeout(() => {
+          st.sessionSaveTimer = null;
+          saveLastSession(true);
+        }, 3600);
+      }
+      return;
+    }
+    st.lastSessionSaveAt = now;
+    if (st.sessionSaveTimer) {
+      clearTimeout(st.sessionSaveTimer);
+      st.sessionSaveTimer = null;
+    }
+    const a = activeAudio();
+    const cur = Number.isFinite(a?.currentTime) ? a.currentTime : 0;
+    const session = st.queue.length && st.queueIdx >= 0
+      ? {
+          queue: st.queue.slice(0, 120),
+          queueIdx: st.queueIdx,
+          queueContext: st.queueContext,
+          isWaveQueue: st.isWaveQueue,
+          cur,
+          savedAt: now,
+        }
+      : null;
+    NexoryStore.patch({ lastSession: session });
+  }
+
   // ===== APPEARANCE, THEMES, FONTS, TABS, WALLPAPER, CUSTOM CSS =====
+  function placeVisualizerCanvases(visPlacement) {
+    const npCanvas = $('np-vis-canvas');
+    const fpCanvas = $('fp-vis-canvas');
+    if (npCanvas) {
+      const targetParent = visPlacement === 'cover' ? $('np-cover-box') : document.querySelector('.np-right-col');
+      if (targetParent && npCanvas.parentElement !== targetParent) {
+        if (visPlacement === 'cover') targetParent.appendChild(npCanvas);
+        else {
+          const seekWrap = document.querySelector('.np-seek-wrap');
+          targetParent.insertBefore(npCanvas, seekWrap || null);
+        }
+      }
+    }
+    if (fpCanvas) {
+      const targetParent = visPlacement === 'cover' ? $('fp-cover-wrap') : document.querySelector('.fp-col-main');
+      if (targetParent && fpCanvas.parentElement !== targetParent) {
+        if (visPlacement === 'cover') targetParent.appendChild(fpCanvas);
+        else {
+          const seekRow = document.querySelector('.fp-seek-row');
+          targetParent.insertBefore(fpCanvas, seekRow || null);
+        }
+      }
+    }
+  }
+
+  async function applyAdaptCoverForCurrent() {
+    const cfg = NexoryStore.get();
+    const track = currentTrack();
+    const seq = ++st.adaptCoverSeq;
+    const resolvedMode = window.NexoryThemes?.resolveThemeMode
+      ? window.NexoryThemes.resolveThemeMode(cfg.themeMode || 'dark')
+      : (cfg.themeMode === 'light' ? 'light' : 'dark');
+    const isLight = resolvedMode === 'light';
+
+    if (!cfg.adaptcover || !track?.cover || !window.NexoryThemes?.extractCoverTheme) {
+      window.NexoryThemes?.clearAdaptCoverTheme?.();
+      return;
+    }
+    const res = await window.NexoryThemes.extractCoverTheme(track.cover, isLight).catch(() => null);
+    if (seq !== st.adaptCoverSeq) return;
+    if (res && NexoryStore.get().adaptcover) {
+      window.NexoryThemes.applyAdaptCoverTheme(res, isLight);
+    } else {
+      window.NexoryThemes.clearAdaptCoverTheme();
+    }
+  }
+
   async function applyAppearance() {
     const cfg = NexoryStore.get();
-    const groups = window.DOTIFY_THEME_GROUPS || [];
-    const themes = window.DOTIFY_THEMES || [];
-    const group = groups.find((g) => g.id === cfg.themeGroup) || groups[1] || groups[0];
-    const themeId = group ? (cfg.themeMode === 'light' ? group.lightThemeId : group.darkThemeId) : 'amoled';
-    const theme = themes.find((t) => t.id === themeId) || themes[0];
+    const mode = cfg.themeMode || 'dark';
+    const themeIdOrGroup = cfg.themeGroup || 'amoled';
+
+    if (window.NexoryThemes?.applyTheme) {
+      window.NexoryThemes.applyTheme(themeIdOrGroup, mode, cfg.customThemes || []);
+    }
+    if (cfg.adaptcover && currentTrack()?.cover) {
+      applyAdaptCoverForCurrent();
+    }
 
     const root = document.documentElement;
-    root.classList.toggle('light', cfg.themeMode === 'light');
-    root.classList.toggle('amoled', themeId === 'amoled');
+    const tabsPos = cfg.tabsPosition || cfg.tabsPos || 'left';
+    const tabsStyle = cfg.tabsStyle === 'round' ? 'circle' : (cfg.tabsStyle || 'default');
+    const visPlacement = cfg.visPlacement || (cfg.fpVisualizer === false ? 'off' : 'strip');
+    const visStyle = cfg.visStyle || 'bars';
+
     root.setAttribute('data-rounding', cfg.rounding || 'medium');
-    root.setAttribute('data-tabs-pos', cfg.tabsPosition || 'left');
-    root.setAttribute('data-tabs-style', cfg.tabsStyle || 'compact');
+    root.setAttribute('data-tabs-pos', tabsPos);
+    root.setAttribute('data-tabs-style', tabsStyle);
+    root.setAttribute('data-adaptive-tabs', String(Boolean(cfg.adaptiveTabs)));
+    root.setAttribute('data-autohide', String(Boolean(cfg.autohide)));
     root.setAttribute('data-win-buttons', cfg.windowButtons || 'auto');
     root.setAttribute('data-mini-style', cfg.miniStyle || 'capsule');
+    root.setAttribute('data-mini-pos', cfg.miniPosition || 'bottom');
     root.setAttribute('data-mini-bg', cfg.miniBg || 'default');
     root.setAttribute('data-mini-prog-line', String(cfg.miniProgressLine !== false));
     root.setAttribute('data-mini-prog-bg', String(Boolean(cfg.miniProgressBg)));
@@ -211,10 +343,23 @@
     root.setAttribute('data-mini-cover', cfg.miniCoverShape || 'default');
     root.setAttribute('data-mini-border', cfg.miniBorderShape || 'default');
     root.setAttribute('data-show-platforms', String(cfg.showPlatforms !== false));
+    root.setAttribute('data-cover-pos', cfg.coverPosition || 'left');
+    root.setAttribute('data-cover-in-cover', String(Boolean(cfg.coverInCover)));
+    root.setAttribute('data-title-align', cfg.titleAlignment || 'left');
+    root.setAttribute('data-show-avatars', String(cfg.showAvatars !== false));
+    root.setAttribute('data-show-queue', String(cfg.showQueue !== false));
+    root.setAttribute('data-queue-layout', cfg.queueLayout || 'bottom');
+    root.setAttribute('data-queue-style', cfg.queueStyle || 'normal');
+    root.setAttribute('data-vis-placement', visPlacement);
+    root.setAttribute('data-vis-style', visStyle);
+    root.setAttribute('data-ly-sync', cfg.lyricsSyncMode || 'words');
 
-    if (theme?.colors) {
-      for (const [k, v] of Object.entries(theme.colors)) root.style.setProperty(k, v);
-      root.style.setProperty('--glass-saturate', theme.glass?.saturate ? `${theme.glass.saturate}%` : '150%');
+    document.body.setAttribute('data-mini-pos', cfg.miniPosition || 'bottom');
+    document.body.setAttribute('data-autohide', String(Boolean(cfg.autohide)));
+
+    placeVisualizerCanvases(visPlacement);
+    if ($('fp-queue-panel')) {
+      $('fp-queue-panel').setAttribute('data-queue-layout', cfg.queueLayout || 'bottom');
     }
 
     // Custom uploaded font
@@ -223,26 +368,24 @@
       $('custom-font-slot').textContent = fUrl
         ? `@font-face { font-family: 'NexoryCustomFont'; src: url('${fUrl}'); font-display: swap; }`
         : '';
-      $('btn-remove-font').classList.remove('hidden');
+      $('btn-remove-font')?.classList.remove('hidden');
     } else {
       $('custom-font-slot').textContent = '';
-      $('btn-remove-font').classList.add('hidden');
+      $('btn-remove-font')?.classList.add('hidden');
     }
 
-    const activeFont = cfg.font === 'NexoryCustomFont' && cfg.customFontPath ? 'NexoryCustomFont' : (cfg.font || 'MedeoSans');
+    const activeFont = cfg.font === 'NexoryCustomFont' && cfg.customFontPath ? 'NexoryCustomFont' : (cfg.font || 'YS Text');
     root.style.setProperty('--font-family', `'${activeFont}'`);
+    root.style.setProperty('--font-display', activeFont === 'YS Text' ? "'YS Display', 'YS Text', var(--font)" : 'var(--font)');
     root.style.setProperty('--font-weight-base', cfg.fontWeight === 'auto' ? '400' : String(cfg.fontWeight || '400'));
     root.style.setProperty('--ui-font-size', `${cfg.fontSize || 15}px`);
     root.style.setProperty('--shell-blur', `${cfg.glassBlur ?? 22}px`);
     root.style.setProperty('--shell-alpha', String((cfg.glassOpacity ?? 82) / 100));
 
-    // UI Scale (Windowed + Fullscreen / Maximized)
-    const isMax = window.innerWidth >= (window.screen.availWidth - 20) && window.innerHeight >= (window.screen.availHeight - 48);
-    const fsScale = cfg.scaleFullscreen && cfg.scaleFullscreen !== 'auto' ? Number(cfg.scaleFullscreen) : null;
-    const scalePct = (isMax && fsScale) ? fsScale : (Number(cfg.scaleWindowed) || 100);
-    document.body.style.zoom = scalePct === 100 ? '' : `${scalePct}%`;
+    // UI Scale (exempting body.mini-mode)
+    applyZoomScale();
 
-    // Custom Wallpaper
+    // Custom Wallpaper & Dimming
     const wpLayer = $('wallpaper-layer');
     if (cfg.wallpaperPath) {
       const wUrl = await NexoryDesktop.getAssetUrl(cfg.wallpaperPath).catch(() => '');
@@ -256,22 +399,26 @@
       wpLayer.classList.remove('active');
       wpLayer.style.backgroundImage = '';
     }
+    root.style.setProperty('--wall-dim', String(Math.max(0, Math.min(90, Number(cfg.wallpaperDim ?? 0))) / 100));
 
     // Custom CSS
     $('custom-css-slot').textContent = cfg.customCss || '';
 
     // Full-player modes, background & karaoke appearance
     const fpEl = $('full-player');
-    fpEl.setAttribute('data-fp-mode', cfg.fpMode || 'standard');
-    fpEl.setAttribute('data-fp-bg', cfg.fpBgMode || 'blur');
-    fpEl.setAttribute('data-fp-view', cfg.fpViewMode || 'both');
-    fpEl.setAttribute('data-ly-style', cfg.lyricsTextStyle || 'blur');
-    fpEl.setAttribute('data-ly-anim', cfg.lyricsAnimStyle || 'default');
-    fpEl.setAttribute('data-ly-size', cfg.lyricsFontSize || 'md');
+    if (fpEl) {
+      fpEl.setAttribute('data-fp-mode', cfg.fpMode || 'standard');
+      fpEl.setAttribute('data-fp-bg', cfg.fpBgMode || 'blur');
+      fpEl.setAttribute('data-fp-view', cfg.fpViewMode || 'both');
+      fpEl.setAttribute('data-ly-style', cfg.lyricsTextStyle || 'blur');
+      fpEl.setAttribute('data-ly-anim', cfg.lyricsAnimStyle || 'default');
+      fpEl.setAttribute('data-ly-size', cfg.lyricsFontSize || 'md');
+      fpEl.setAttribute('data-ly-sync', cfg.lyricsSyncMode || 'words');
+    }
     const modeObj = FP_MODES.find((m) => m.id === (cfg.fpMode || 'standard')) || FP_MODES[0];
-    $('btn-fp-mode').textContent = modeObj.label;
+    if ($('btn-fp-mode')) $('btn-fp-mode').textContent = modeObj.label;
     const bgObj = FP_BG_MODES.find((m) => m.id === (cfg.fpBgMode || 'blur')) || FP_BG_MODES[0];
-    $('btn-fp-bg').textContent = `Фон: ${bgObj.label}`;
+    if ($('btn-fp-bg')) $('btn-fp-bg').textContent = `Фон: ${bgObj.label}`;
 
     // Window buttons preview inside Settings
     const wfDots = $('wf-win-dots');
@@ -282,9 +429,12 @@
     }
 
     applyLanguage(cfg.language || 'ru');
-    renderThemeCards();
-    renderFontsAndSeekStyles();
+    renderSeekStyles();
     syncSettingsControls();
+    updateNextTrackPreview();
+    if (st.lyricsOpen && window.NexoryKaraoke) {
+      window.NexoryKaraoke.syncTick(getSmoothTime(), 0, cfg);
+    }
     if (st.waveEngine) setTimeout(() => st.waveEngine?.resize(), 70);
   }
 
@@ -320,47 +470,11 @@
     }
   }
 
-  function renderThemeCards() {
+  function renderSeekStyles() {
     const cfg = NexoryStore.get();
-    const groups = window.DOTIFY_THEME_GROUPS || [];
-    const themes = window.DOTIFY_THEMES || [];
-    const grid = $('themes-grid');
+    const grid = $('seek-styles-grid');
     if (!grid) return;
-    grid.innerHTML = groups.map((g) => {
-      const tid = cfg.themeMode === 'light' ? g.lightThemeId : g.darkThemeId;
-      const th = themes.find((t) => t.id === tid) || {};
-      const c = th.colors || {};
-      const bg = `hsl(${c['--background'] || '0 0% 0%'})`;
-      const card = `hsl(${c['--card'] || '0 0% 7%'})`;
-      const pri = `hsl(${c['--primary'] || '0 0% 100%'})`;
-      const fg = `hsl(${c['--foreground'] || '0 0% 98%'})`;
-      return `
-        <button class="theme-card ${cfg.themeGroup === g.id ? 'active' : ''}" data-tgroup="${g.id}">
-          <div class="theme-swatch" style="background:${bg}">
-            <div class="theme-swatch-row">
-              <span class="theme-swatch-dot" style="background:${pri}"></span>
-              <span class="theme-swatch-bar" style="background:${fg}"></span>
-            </div>
-            <div class="theme-swatch-row">
-              <span class="theme-swatch-bar" style="background:${card};opacity:1;height:8px;border-radius:4px"></span>
-            </div>
-          </div>
-          <div class="theme-card-name">${escHtml(g.name)}</div>
-        </button>`;
-    }).join('');
-  }
-
-  function renderFontsAndSeekStyles() {
-    const cfg = NexoryStore.get();
-    const allFonts = cfg.customFontPath
-      ? [{ id: 'NexoryCustomFont', label: cfg.customFontName || 'Свой шрифт' }, ...FONTS]
-      : FONTS;
-    $('fonts-grid').innerHTML = allFonts.map((f) => `
-      <button class="seg-btn ${cfg.font === f.id ? 'active' : ''}" data-font="${f.id}" style="font-family:'${f.id}',sans-serif">
-        ${escHtml(f.label)}
-      </button>`).join('');
-
-    $('seek-styles-grid').innerHTML = SEEK_STYLES.map((s) => `
+    grid.innerHTML = SEEK_STYLES.map((s) => `
       <button class="seek-style-card ${cfg.seekStyle === s.id ? 'active' : ''}" data-seekstyle="${s.id}">
         <div class="seek-preview-box">${seekPreviewSvg(s.id)}</div>
         <div class="seek-style-name">${escHtml(s.label)}</div>
@@ -382,64 +496,15 @@
   function syncSettingsControls() {
     const cfg = NexoryStore.get();
     const fx = AudioFX.getState();
+    const curK = trackKey(currentTrack());
+    const remSw = $('sw-fx-remember-track');
+    if (remSw) remSw.dataset.trackKey = curK;
 
-    qsa('#theme-mode-bar .theme-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.tmode === cfg.themeMode));
-    qsa('#rounding-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.round === cfg.rounding));
-    qsa('#font-weight-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fw === String(cfg.fontWeight)));
-    qsa('#win-buttons-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wbtn === cfg.windowButtons));
-    qsa('#scale-win-grid .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.scale) === Number(cfg.scaleWindowed)));
-    qsa('#scale-fs-grid .seg-btn').forEach((b) => b.classList.toggle('active', String(b.dataset.scalefs) === String(cfg.scaleFullscreen || 'auto')));
-    qsa('#tabs-pos-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.tpos === cfg.tabsPosition));
-    qsa('#tabs-style-grid .tab-style-card').forEach((b) => b.classList.toggle('active', b.dataset.tstyle === cfg.tabsStyle));
-    qsa('#search-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.smode === cfg.searchMode));
-    qsa('#fp-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fpmode === cfg.fpMode));
-    qsa('#fp-bg-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fpbg === (cfg.fpBgMode || 'blur')));
-    qsa('#set-ly-style .seg-btn, #ly-pop-style .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lys === (cfg.lyricsTextStyle || 'blur')));
-    qsa('#set-ly-anim .seg-btn, #ly-pop-anim .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lya === (cfg.lyricsAnimStyle || 'default')));
-    qsa('#set-ly-size .seg-btn, #ly-pop-size .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lysz === (cfg.lyricsFontSize || 'md')));
-    qsa('#ly-pop-view .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.fpv === (cfg.fpViewMode || 'both')));
-    qsa('#mini-preset-grid .mini-preset-card').forEach((b) => b.classList.toggle('active', b.dataset.mpreset === (cfg.miniPreset || 'full')));
-    qsa('#mini-bg-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mbg === (cfg.miniBg || 'default')));
-    qsa('#mini-prog-grid .seg-btn').forEach((b) => {
-      const m = b.dataset.mprog;
-      const on = m === 'line' ? cfg.miniProgressLine !== false : (m === 'bg' ? Boolean(cfg.miniProgressBg) : Boolean(cfg.miniProgressRing));
-      b.classList.toggle('active', on);
-    });
-    qsa('#mini-cover-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mcov === (cfg.miniCoverShape || 'default')));
-    qsa('#mini-border-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mbord === (cfg.miniBorderShape || 'default')));
-    qsa('#mini-style-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mstyle === cfg.miniStyle));
-    qsa('#audio-quality-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.aq === (cfg.audioQuality || 'high')));
-    qsa('#cache-max-grid .seg-btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.cmax) === Number(cfg.cacheMaxGb ?? 2)));
-    qsa('#api-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.apimode === cfg.apiMode));
-    qsa('#set-lang-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.lang === cfg.language));
-    qsa('#set-addpos-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.addpos === cfg.playlistAddPosition));
-    qsa('#set-saver-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.saver === cfg.resourceSaver));
-    qsa('#overlay-pos-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.ovpos === (cfg.overlay?.position || 'top-right')));
+    if (window.NexorySettingsUI?.syncControls) {
+      window.NexorySettingsUI.syncControls({ ...cfg, currentTrackKey: curK }, fx);
+    }
 
-    $('sw-tray').classList.toggle('on', cfg.minimizeToTray !== false);
-    $('sw-platforms').classList.toggle('on', cfg.showPlatforms !== false);
-    $('sw-visualizer').classList.toggle('on', cfg.fpVisualizer !== false);
-    $('sw-crossfade').classList.toggle('on', Boolean(fx.crossfade));
-    $('sw-normalization').classList.toggle('on', Boolean(fx.normalization));
-    $('sw-autocache-listened').classList.toggle('on', Boolean(cfg.autoCacheListened));
-    $('sw-autocache-liked').classList.toggle('on', Boolean(cfg.autoCacheLiked));
-    $('sw-discord').classList.toggle('on', Boolean(cfg.discordEnabled));
-    $('sw-overlay').classList.toggle('on', Boolean(cfg.overlay?.enabled));
-
-    const bindRange = (id, fillId, valId, val, suffix) => {
-      const el = $(id);
-      if (!el) return;
-      el.value = val;
-      if ($(valId)) $(valId).textContent = `${val}${suffix}`;
-      setSliderFill(el, $(fillId));
-    };
-    bindRange('range-font-size', 'fill-font-size', 'val-font-size', cfg.fontSize || 15, 'px');
-    bindRange('range-glass-blur', 'fill-glass-blur', 'val-glass-blur', cfg.glassBlur ?? 22, 'px');
-    bindRange('range-glass-opacity', 'fill-glass-opacity', 'val-glass-opacity', cfg.glassOpacity ?? 82, '%');
-    bindRange('range-crossfade-sec', 'fill-crossfade-sec', 'val-crossfade-sec', fx.crossfadeSec || 4, ' с');
-    bindRange('range-ov-opacity', 'fill-ov-opacity', 'val-ov-opacity', Math.round((cfg.overlay?.opacity ?? 0.88) * 100), '%');
-    bindRange('range-wp-blur', 'fill-wp-blur', 'val-wp-blur', cfg.wallpaperBlur ?? 12, 'px');
-    bindRange('range-wp-opacity', 'fill-wp-opacity', 'val-wp-opacity', cfg.wallpaperOpacity ?? 32, '%');
+    // Lyrics offset slider
     const lyOff = Number(cfg.lyricsOffsetMs) || 0;
     const lyOffEl = $('range-ly-offset');
     if (lyOffEl) {
@@ -448,13 +513,10 @@
       setSliderFill(lyOffEl, $('fill-ly-offset'));
     }
 
-    // Hotkey labels
-    const hk = cfg.hotkeys || {};
-    $('hk-toggle').textContent = hk.toggle || 'MediaPlayPause';
-    $('hk-next').textContent = hk.next || 'MediaTrackNext';
-    $('hk-prev').textContent = hk.prev || 'MediaTrackPrevious';
+    // API Mode & Integration badges
+    qsa('#api-mode-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.apimode === cfg.apiMode));
+    $('sw-discord')?.classList.toggle('on', Boolean(cfg.discordEnabled));
 
-    // Integration badges
     const setBadge = (id, ok, text) => {
       const el = $(id);
       if (!el) return;
@@ -498,12 +560,16 @@
     qsa('#wave-div-grid .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.wdiv === (cfg.waveDiversity || 'default')));
   }
 
+  function filterNonDisliked(tracks) {
+    return (tracks || []).filter((t) => !isDisliked(t));
+  }
+
   async function startMyWave(forceNew = false) {
     if (!forceNew && st.isWaveQueue && currentTrack()) { togglePlayPause(); return; }
     if (st.waveEngine) st.waveEngine.setScattered(true);
     $('wave-play-label').textContent = 'Загрузка...';
     try {
-      const tracks = await NexoryApi.waveFetch();
+      const tracks = filterNonDisliked(await NexoryApi.waveFetch());
       if (!tracks.length) throw new Error('Волна не вернула треки');
       st.waveTracks = tracks;
       st.isWaveQueue = true;
@@ -518,12 +584,46 @@
     }
   }
 
-  async function prefetchHomeWave() {
-    if (!NexoryStore.get().yandexToken) return;
+  async function startWaveByTrack(track) {
+    if (!track) return;
+    toast(`Запускаем волну по треку «${track.title}»...`);
     try {
-      const tracks = await NexoryApi.waveFetch();
-      if (tracks.length) { st.waveTracks = tracks; renderHomeSections(); }
-    } catch {}
+      const tracks = filterNonDisliked(await NexoryApi.fetchWaveByTrack(track));
+      if (!tracks.length) {
+        toast('Похожие треки не найдены');
+        return;
+      }
+      st.waveTracks = tracks;
+      st.isWaveQueue = true;
+      st.queueContext = `Вкус по треку · ${track.title}`;
+      playQueue([track, ...tracks], 0, true, st.queueContext);
+    } catch (e) {
+      toast(e.message || 'Не удалось запустить волну по треку');
+    }
+  }
+
+  async function prefetchHomeData() {
+    if (!NexoryStore.get().yandexToken) {
+      st.ymReleases = [];
+      st.ymCharts = [];
+      renderHomeSections();
+      return;
+    }
+    const [waveRes, relRes, chartRes] = await Promise.allSettled([
+      NexoryApi.waveFetch(),
+      NexoryApi.fetchYmNewReleases(),
+      NexoryApi.fetchYmCharts(),
+    ]);
+    if (waveRes.status === 'fulfilled' && waveRes.value?.length) {
+      st.waveTracks = filterNonDisliked(waveRes.value);
+    }
+    if (relRes.status === 'fulfilled' && Array.isArray(relRes.value)) {
+      st.ymReleases = relRes.value;
+    }
+    if (chartRes.status === 'fulfilled' && Array.isArray(chartRes.value)) {
+      st.ymCharts = chartRes.value;
+    }
+    renderHomeSections();
   }
 
   // ===== VIEWS & NAVIGATION =====
@@ -537,7 +637,8 @@
     if (name === 'player') renderMainPlayerQueue();
     if (name === 'library') renderLibrary();
     if (name === 'search') {
-      $('win-search-empty').classList.toggle('hidden', st.searchData.tracks.length > 0);
+      const hasAny = (st.searchData.tracks?.length || st.searchData.albums?.length || st.searchData.artists?.length || st.searchData.playlists?.length) > 0;
+      $('win-search-empty').classList.toggle('hidden', hasAny);
       setTimeout(() => $('win-search-input')?.focus(), 40);
     }
   }
@@ -587,13 +688,34 @@
         .join('<span style="opacity:.4">,</span>');
       $('home-similar-row').innerHTML = second.map((t, i) => coverCardHtml(t, 'sim', i)).join('');
     }
+
+    const hasYm = Boolean(cfg.yandexToken);
+    const relSec = $('home-releases-section');
+    if (relSec) {
+      const showRel = hasYm && st.ymReleases.length > 0;
+      relSec.classList.toggle('hidden', !showRel);
+      if (showRel && $('home-ym-releases-row')) {
+        $('home-ym-releases-row').innerHTML = st.ymReleases.map((t, i) => coverCardHtml(t, 'ymrel', i)).join('');
+      }
+    }
+
+    const chartSec = $('home-charts-section');
+    if (chartSec) {
+      const showCharts = hasYm && st.ymCharts.length > 0;
+      chartSec.classList.toggle('hidden', !showCharts);
+      if (showCharts && $('home-charts-row')) {
+        $('home-charts-row').innerHTML = st.ymCharts.map((t, i) => coverCardHtml(t, 'chart', i, t.chartRank || (i + 1))).join('');
+      }
+    }
   }
 
-  function coverCardHtml(t, group, idx) {
+  function coverCardHtml(t, group, idx, rankBadge = null) {
     return `
       <div class="cover-card" data-card-group="${group}" data-card-idx="${idx}">
         <div class="cover-art-box">
           ${coverHtml(t.cover)}
+          ${rankBadge != null ? `<span class="chart-rank-badge">${rankBadge}</span>` : ''}
+          <button class="cover-card-menu-btn" data-card-menu="1" title="Меню">⋮</button>
           <div class="cover-play-badge"><span class="ico ico-sm ico-play"></span></div>
         </div>
         <div class="cover-title">${escHtml(t.title)}</div>
@@ -601,17 +723,19 @@
       </div>`;
   }
 
-  // ===== 1:1 MAIN PLAYER & DRAGGABLE QUEUE (▶) =====
-  function renderMainPlayerQueue() {
-    $('np-context-chip').textContent = st.queueContext || 'Очередь воспроизведения';
-    $('np-queue-count').textContent = String(st.queue.length);
-    const list = $('np-queue-list');
-    if (!st.queue.length) {
-      list.innerHTML = `<div style="padding:36px 12px;text-align:center;color:var(--text-tertiary);font-size:13px">Очередь пуста — включи трек, локальный файл или Мою волну</div>`;
-      return;
-    }
-    const playing = !activeAudio().paused;
-    list.innerHTML = st.queue.map((t, i) => {
+  function getHomeCardTrackList(group) {
+    const cfg = NexoryStore.get();
+    const pool = st.waveTracks.length ? st.waveTracks : (cfg.localTracks.length ? cfg.localTracks : (cfg.likes.length ? cfg.likes : cfg.recent));
+    if (group === 'rel') return pool.slice(0, 14);
+    if (group === 'sim') return pool.length > 10 ? pool.slice(8, 22) : (cfg.likes || []).slice(0, 14);
+    if (group === 'ymrel') return st.ymReleases;
+    if (group === 'chart') return st.ymCharts;
+    return [];
+  }
+
+  // ===== 1:1 MAIN PLAYER & DRAGGABLE QUEUE + FULL-PLAYER QUEUE =====
+  function renderQueueRowsHtml(playing) {
+    return st.queue.map((t, i) => {
       const active = i === st.queueIdx;
       const liked = isLiked(t);
       return `
@@ -634,7 +758,56 @@
     }).join('');
   }
 
-  // ===== 1:1 FLOATING TOP SEARCH & WINDOW SEARCH =====
+  function renderMainPlayerQueue() {
+    if ($('np-context-chip')) $('np-context-chip').textContent = st.queueContext || 'Очередь воспроизведения';
+    if ($('np-queue-count')) $('np-queue-count').textContent = String(st.queue.length);
+    if ($('fp-queue-count')) $('fp-queue-count').textContent = String(st.queue.length);
+
+    const emptyHtml = `<div style="padding:36px 12px;text-align:center;color:var(--text-tertiary);font-size:13px">Очередь пуста — включи трек, локальный файл или Мою волну</div>`;
+    const rowsHtml = st.queue.length ? renderQueueRowsHtml(!activeAudio().paused) : emptyHtml;
+
+    if ($('np-queue-list')) $('np-queue-list').innerHTML = rowsHtml;
+    if ($('fp-queue-list')) $('fp-queue-list').innerHTML = rowsHtml;
+    updateNextTrackPreview();
+  }
+
+  function getNextQueueCandidate() {
+    if (!st.queue.length || st.queueIdx < 0) return null;
+    if (st.repeat === 'one') return null;
+    if (st.shuffle && st.queue.length > 1) {
+      if (st.shuffledNextIdx < 0 || st.shuffledNextIdx >= st.queue.length || st.shuffledNextIdx === st.queueIdx) {
+        let pick;
+        do { pick = Math.floor(Math.random() * st.queue.length); } while (pick === st.queueIdx);
+        st.shuffledNextIdx = pick;
+      }
+      return { idx: st.shuffledNextIdx, track: st.queue[st.shuffledNextIdx] };
+    }
+    const nextIdx = st.queueIdx + 1;
+    if (nextIdx < st.queue.length) return { idx: nextIdx, track: st.queue[nextIdx] };
+    if (st.repeat === 'all' && !st.isWaveQueue) return { idx: 0, track: st.queue[0] };
+    return null;
+  }
+
+  function updateNextTrackPreview() {
+    const cfg = NexoryStore.get();
+    const show = cfg.showNextTrack !== false;
+    const cand = getNextQueueCandidate();
+    const nextT = cand?.track || null;
+    for (const prefix of ['np', 'fp']) {
+      const box = $(`${prefix}-next-preview`);
+      if (!box) continue;
+      if (!show || !nextT) {
+        box.classList.add('hidden');
+        continue;
+      }
+      box.classList.remove('hidden');
+      if ($(`${prefix}-next-cover`)) $(`${prefix}-next-cover`).src = nextT.cover || FALLBACK_ART;
+      if ($(`${prefix}-next-title`)) $(`${prefix}-next-title`).textContent = nextT.title || '—';
+      if ($(`${prefix}-next-artist`)) $(`${prefix}-next-artist`).textContent = nextT.artist || '—';
+    }
+  }
+
+  // ===== 1:1 FLOATING TOP SEARCH & WINDOW SEARCH (WITH TYPE FILTERS) =====
   function openSearch() {
     if (NexoryStore.get().searchMode === 'window') {
       switchView('search');
@@ -643,6 +816,7 @@
     $('top-search-backdrop').classList.add('open');
     $('top-search-panel').classList.add('open');
     syncSearchSourceButtons();
+    syncSearchTypeButtons();
     renderSearchResultsInto($('top-search-results'), $('top-search-input').value.trim());
     setTimeout(() => $('top-search-input').focus(), 30);
   }
@@ -657,15 +831,21 @@
     qsa('#win-search-sources .pill-tab').forEach((b) => b.classList.toggle('active', b.dataset.src === st.searchSource));
   }
 
+  function syncSearchTypeButtons() {
+    qsa('#top-search-types .pill-tab, #win-search-types .pill-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.stype === st.searchType);
+    });
+  }
+
   async function runSearch(rawQ) {
     const q = String(rawQ || '').trim();
-    $('btn-top-search-clear').classList.toggle('hidden', !q);
+    $('btn-top-search-clear')?.classList.toggle('hidden', !q);
     const target = NexoryStore.get().searchMode === 'window' && st.view === 'search'
       ? $('win-search-results')
       : $('top-search-results');
 
     if (!q) {
-      st.searchData = { tracks: [], albums: [], artists: [] };
+      st.searchData = { tracks: [], albums: [], artists: [], playlists: [] };
       renderSearchResultsInto(target, '');
       return;
     }
@@ -680,7 +860,12 @@
 
     try {
       const res = await NexoryApi.search(q, st.searchSource);
-      st.searchData = res;
+      st.searchData = {
+        tracks: res.tracks || [],
+        albums: res.albums || [],
+        artists: res.artists || [],
+        playlists: res.playlists || [],
+      };
       renderSearchResultsInto(target, q);
     } catch (e) {
       target.innerHTML = `<div style="padding:18px;text-align:center;color:#f87171;font-size:13px">${escHtml(e.message || 'Ошибка поиска')}</div>`;
@@ -712,21 +897,27 @@
     }
 
     container.classList.remove('hidden');
-    const { tracks, albums, artists } = st.searchData;
-    if (!tracks.length && !albums.length && !artists.length) {
+    const { tracks = [], albums = [], artists = [], playlists = [] } = st.searchData;
+    const tp = st.searchType || 'all';
+    const showArtists = (tp === 'all' || tp === 'artists') && artists.length > 0;
+    const showAlbums = (tp === 'all' || tp === 'albums') && albums.length > 0;
+    const showPlaylists = (tp === 'all' || tp === 'playlists') && playlists.length > 0;
+    const showTracks = (tp === 'all' || tp === 'tracks') && tracks.length > 0;
+
+    if (!showArtists && !showAlbums && !showPlaylists && !showTracks) {
       container.innerHTML = `<div style="padding:22px;text-align:center;color:var(--text-tertiary);font-size:13px">Ничего не найдено</div>`;
       return;
     }
 
     let html = '';
-    if (artists.length) {
+    if (showArtists) {
       html += `<div class="search-group-title">Исполнители</div><div class="search-mini-cards">${artists.map((a, i) => `
         <button class="search-mini-card artist" data-sartist="${i}">
           ${a.cover ? `<img src="${escHtml(a.cover)}" alt="" />` : `<img src="${FALLBACK_ART}" alt="" />`}
           <div class="smc-t">${escHtml(a.name)}</div>
         </button>`).join('')}</div>`;
     }
-    if (albums.length) {
+    if (showAlbums) {
       html += `<div class="search-group-title">Альбомы</div><div class="search-mini-cards">${albums.map((a, i) => `
         <button class="search-mini-card" data-salbum="${i}">
           ${a.cover ? `<img src="${escHtml(a.cover)}" alt="" />` : `<img src="${FALLBACK_ART}" alt="" />`}
@@ -734,7 +925,15 @@
           <div class="smc-s">${escHtml(a.artist)}</div>
         </button>`).join('')}</div>`;
     }
-    if (tracks.length) {
+    if (showPlaylists) {
+      html += `<div class="search-group-title">Плейлисты</div><div class="search-mini-cards">${playlists.map((p, i) => `
+        <button class="search-mini-card" data-splaylist="${i}">
+          ${p.cover ? `<img src="${escHtml(p.cover)}" alt="" />` : `<img src="${FALLBACK_ART}" alt="" />`}
+          <div class="smc-t">${escHtml(p.title)}</div>
+          <div class="smc-s">${escHtml(p.artist || '')}</div>
+        </button>`).join('')}</div>`;
+    }
+    if (showTracks) {
       html += `<div class="search-group-title">Треки</div><div class="track-list">${tracks.map((t, i) => trackRowHtml(t, 'search', i)).join('')}</div>`;
     }
     container.innerHTML = html;
@@ -768,128 +967,17 @@
       </div>`;
   }
 
-  // ===== 1:1 UNIFIED LIBRARY (ALL / PLAYLISTS / ALBUMS / ARTISTS + BUILT-IN FAVORITES & OFFLINE) =====
-  function renderLibrary() {
-    if (st.detail) { renderLibraryDetail(); return; }
-    $('lib-root-pane').classList.remove('hidden');
-    $('lib-detail-pane').classList.add('hidden');
-
-    qsa('#lib-inline-tabs .lib-inline-tab').forEach((b) => b.classList.toggle('active', b.dataset.ltab === st.libTab));
-    qsa('#lib-filter-bar [data-lsrc]').forEach((b) => b.classList.toggle('active', b.dataset.lsrc === st.libFilterSrc));
-
-    const cfg = NexoryStore.get();
-    const q = st.libFilterText.trim().toLowerCase();
-    const srcF = st.libFilterSrc;
-    const matchText = (s) => !q || String(s || '').toLowerCase().includes(q);
-    const matchTrack = (t) => matchText(`${t.title} ${t.artist} ${t.album}`) && (srcF === 'all' || t.source === srcF);
-
-    const grid = $('lib-grid');
-    const empty = $('lib-empty');
-    let cards = [];
-
-    if (st.libTab === 'all' || st.libTab === 'playlists') {
-      const favTracks = (cfg.likes || []).filter(matchTrack);
-      const offlineCount = (cfg.localTracks || []).filter(matchTrack).length + (cfg.cachedTracks || []).length;
-
-      // Built-in Dotify monochrome cards ALWAYS shown first!
-      if (matchText('Любимые')) {
-        cards.push(`
-          <div class="lib-card" data-open-builtin="favorites">
-            <div class="lib-card-art"><span class="ico ico-xl ico-heart" style="color:hsl(var(--foreground))"></span></div>
-            <div class="lib-card-title">Любимые</div>
-            <div class="lib-card-sub">Лайкнутые треки</div>
-            <div class="lib-card-count">${favTracks.length} треков</div>
-          </div>`);
-      }
-      if (matchText('Скачанные локальное кэш')) {
-        cards.push(`
-          <div class="lib-card" data-open-builtin="offline">
-            <div class="lib-card-art"><span class="ico ico-xl ico-download" style="color:hsl(var(--foreground)/.75)"></span></div>
-            <div class="lib-card-title">Скачанные</div>
-            <div class="lib-card-sub">Кеш и локальное</div>
-            <div class="lib-card-count">${offlineCount} треков</div>
-          </div>`);
-      }
-
-      let pls = [...(cfg.playlists || [])].filter((p) => matchText(p.name));
-      if (st.libSort === 'alpha') pls.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ru'));
-      else if (st.libSort === 'count') pls.sort((a, b) => (b.tracks?.length || 0) - (a.tracks?.length || 0));
-
-      for (const pl of pls) {
-        cards.push(`
-          <div class="lib-card" data-open-pl="${escHtml(pl.id)}">
-            ${libCollageHtml(pl.tracks, pl.cover)}
-            <div class="lib-card-title">${escHtml(pl.name)}</div>
-            <div class="lib-card-sub">Плейлист</div>
-            <div class="lib-card-count">${(pl.tracks || []).length} треков</div>
-          </div>`);
-      }
-    } else if (st.libTab === 'albums') {
-      const albMap = new Map();
-      for (const t of allKnownTracks().filter(matchTrack)) {
-        const alb = (t.album || '').trim();
-        if (!alb) continue;
-        const k = `${alb.toLowerCase()}::${(t.artist || '').split(',')[0].trim().toLowerCase()}`;
-        if (!albMap.has(k)) albMap.set(k, { title: alb, artist: t.artist, cover: t.cover, tracks: [] });
-        const item = albMap.get(k);
-        if (!item.cover && t.cover) item.cover = t.cover;
-        item.tracks.push(t);
-      }
-      let albums = Array.from(albMap.values());
-      if (st.libSort === 'alpha') albums.sort((a, b) => a.title.localeCompare(b.title, 'ru'));
-      else if (st.libSort === 'count') albums.sort((a, b) => b.tracks.length - a.tracks.length);
-
-      cards = albums.map((a, i) => `
-        <div class="lib-card" data-open-album="${i}" data-alb-title="${escHtml(a.title)}" data-alb-artist="${escHtml(a.artist)}">
-          <div class="lib-card-art">${coverHtml(a.cover)}</div>
-          <div class="lib-card-title">${escHtml(a.title)}</div>
-          <div class="lib-card-sub">${escHtml(a.artist)}</div>
-          <div class="lib-card-count">${a.tracks.length} треков</div>
-        </div>`);
-    } else if (st.libTab === 'artists') {
-      const artMap = new Map();
-      for (const t of allKnownTracks().filter(matchTrack)) {
-        const name = (t.artist || '').split(',')[0].trim();
-        if (!name || name === '—') continue;
-        const k = name.toLowerCase();
-        if (!artMap.has(k)) artMap.set(k, { name, cover: t.cover, tracks: [] });
-        const item = artMap.get(k);
-        if (!item.cover && t.cover) item.cover = t.cover;
-        item.tracks.push(t);
-      }
-      let artists = Array.from(artMap.values());
-      if (st.libSort === 'alpha') artists.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
-      else artists.sort((a, b) => b.tracks.length - a.tracks.length);
-
-      cards = artists.map((a) => `
-        <div class="lib-card" data-open-artist="${escHtml(a.name)}">
-          <div class="lib-card-art artist-round">${coverHtml(a.cover)}</div>
-          <div class="lib-card-title" style="text-align:center">${escHtml(a.name)}</div>
-          <div class="lib-card-count" style="text-align:center">${a.tracks.length} треков</div>
-        </div>`);
-    }
-
-    if (!cards.length) {
-      grid.classList.add('hidden');
-      empty.classList.remove('hidden');
-      $('lib-empty-title').textContent = st.libTab === 'albums' ? 'Альбомов пока нет' : (st.libTab === 'artists' ? 'Исполнителей пока нет' : 'Пока пусто');
-    } else {
-      empty.classList.add('hidden');
-      grid.classList.remove('hidden');
-      grid.innerHTML = cards.join('');
-    }
-  }
-
-  function libCollageHtml(tracks, customCover = null) {
-    if (customCover) return `<div class="lib-card-art"><img src="${escHtml(customCover)}" loading="lazy" alt="" onerror="this.src='${FALLBACK_ART}'" /></div>`;
-    const covers = [];
-    for (const t of tracks || []) {
-      if (t.cover && !covers.includes(t.cover)) covers.push(t.cover);
-      if (covers.length >= 4) break;
-    }
-    if (!covers.length) return `<div class="lib-card-art"><span class="ico ico-xl ico-library" style="opacity:.45"></span></div>`;
-    if (covers.length < 4) return `<div class="lib-card-art"><img src="${escHtml(covers[0])}" loading="lazy" alt="" onerror="this.src='${FALLBACK_ART}'" /></div>`;
-    return `<div class="lib-card-art collage">${covers.map((c) => `<img src="${escHtml(c)}" loading="lazy" alt="" onerror="this.src='${FALLBACK_ART}'" />`).join('')}</div>`;
+  // ===== LIBRARY DELEGATION (NexoryLibraryUI) =====
+  function buildLibraryStatePayload() {
+    return {
+      ...NexoryStore.get(),
+      libTab: st.libTab,
+      libSort: st.libSort,
+      libFilterText: st.libFilterText,
+      libFilterSrc: st.libFilterSrc,
+      currentTrack: currentTrack(),
+      isPlaying: !activeAudio().paused,
+    };
   }
 
   function openOfflineTracksList() {
@@ -904,130 +992,319 @@
     return [...(c.localTracks || []), ...cachedAsTracks];
   }
 
-  function renderLibraryDetail() {
-    const d = st.detail;
-    if (!d) return;
-    $('lib-root-pane').classList.add('hidden');
-    $('lib-detail-pane').classList.remove('hidden');
-
-    // Refresh live data for dynamic detail views
-    const cfg = NexoryStore.get();
-    if (d.type === 'favorites') d.tracks = cfg.likes || [];
-    else if (d.type === 'offline') d.tracks = openOfflineTracksList();
-    else if (d.type === 'playlist') {
-      const pl = (cfg.playlists || []).find((p) => p.id === d.id);
-      if (!pl) { st.detail = null; renderLibrary(); return; }
-      d.title = pl.name;
-      d.cover = pl.cover || null;
-      d.tracks = pl.tracks || [];
-    }
-
-    $('detail-type').textContent = d.type === 'offline' ? 'Офлайн · Кеш и локальное' : (d.type === 'favorites' ? 'Коллекция' : (d.type === 'album' ? 'Альбом' : (d.type === 'artist' ? 'Исполнитель' : 'Плейлист')));
-    $('detail-name').textContent = d.title;
-    $('detail-sub').textContent = `${d.tracks.length} треков`;
-
-    if (d.type === 'favorites') {
-      $('detail-cover').innerHTML = `<span class="ico ico-xl ico-heart"></span>`;
-    } else if (d.type === 'offline') {
-      $('detail-cover').innerHTML = `<span class="ico ico-xl ico-download"></span>`;
-    } else if (d.cover) {
-      $('detail-cover').innerHTML = coverHtml(d.cover);
-    } else {
-      const firstCov = d.tracks.find((t) => t.cover)?.cover;
-      $('detail-cover').innerHTML = coverHtml(firstCov);
-    }
-
-    $('offline-dropzone').classList.toggle('hidden', d.type !== 'offline');
-
-    let actions = `
-      <button class="btn-primary-pill" id="btn-det-play"><span class="ico ico-sm ico-play"></span>Слушать</button>
-      <button class="btn-secondary" id="btn-det-shuffle"><span class="ico ico-sm ico-shuffle"></span>Вперемешку</button>`;
-    if (d.type === 'playlist') {
-      actions += `
-        <button class="btn-secondary" id="btn-det-rename">Переименовать</button>
-        <button class="btn-secondary btn-danger" id="btn-det-delete">Удалить</button>`;
-    }
-    $('detail-actions').innerHTML = actions;
-
-    const canRemove = d.type === 'playlist' || d.type === 'offline';
-    $('detail-tracks').innerHTML = d.tracks.length
-      ? d.tracks.map((t, i) => trackRowHtml(t, 'detail', i, canRemove)).join('')
-      : `<div style="padding:28px;text-align:center;color:var(--text-tertiary);font-size:13px">Здесь пока нет треков</div>`;
+  function renderLibrary() {
+    if (!window.NexoryLibraryUI) return;
+    const state = buildLibraryStatePayload();
+    if (st.detail) window.NexoryLibraryUI.renderDetail(st.detail, state);
+    else window.NexoryLibraryUI.renderLibrary(state);
   }
 
-  // ===== PLAYBACK ENGINE (CORS-SAFE 127.0.0.1 PROXY + REAL CROSSFADE + FX + DISCORD + OVERLAY) =====
+  function handleDislikeMutations(prevDislikes, nextDislikes) {
+    const cur = currentTrack();
+    syncDislikeButtons();
+    if (st.isWaveQueue && st.queue.length && st.queueIdx >= 0) {
+      const dislikedKeys = new Set((nextDislikes || []).map(trackKey));
+      const newAdded = (nextDislikes || []).find((d) => !(prevDislikes || []).some((p) => trackKey(p) === trackKey(d)));
+      const dislikedArtist = newAdded ? String(newAdded.artist || '').split(',')[0].trim().toLowerCase() : '';
+      const before = st.queue.slice(0, st.queueIdx + 1);
+      const after = st.queue.slice(st.queueIdx + 1).filter((t) => {
+        if (dislikedKeys.has(trackKey(t))) return false;
+        if (dislikedArtist && String(t.artist || '').split(',')[0].trim().toLowerCase() === dislikedArtist) return false;
+        return true;
+      });
+      if (after.length !== st.queue.length - (st.queueIdx + 1)) {
+        st.queue = [...before, ...after];
+        invalidateStandbyPreload();
+        if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
+      }
+    }
+    if (cur && isDisliked(cur)) {
+      nextTrack(false);
+    }
+  }
+
+  // ===== PER-TRACK AUDIO FX PROFILE APPLICATION =====
+  function applyPerTrackAudioSettings(track) {
+    const cfg = NexoryStore.get();
+    const k = trackKey(track);
+    const saved = k && cfg.trackSettings ? cfg.trackSettings[k] : null;
+    const fxCur = AudioFX.getState();
+
+    if (saved) {
+      if (!st.baselineFx) {
+        st.baselineFx = {
+          speedMode: fxCur.speedMode,
+          customSpeed: fxCur.customSpeed,
+          eqPreset: fxCur.eqPreset,
+          gains: [...(fxCur.gains || [0, 0, 0, 0, 0, 0])],
+          preampDb: Number(fxCur.preampDb || 0),
+          spaceMode: fxCur.spaceMode,
+          spaceIntensity: Number(fxCur.spaceIntensity ?? 85),
+          spaceSpeed: Number(fxCur.spaceSpeed ?? 0.2),
+          reverbMode: fxCur.reverbMode || 'off',
+          reverb: Number(fxCur.reverb ?? 0),
+        };
+      }
+      if (st.baselineLyricsOffsetMs === null) {
+        st.baselineLyricsOffsetMs = Number(cfg.lyricsOffsetMs || 0);
+      }
+
+      AudioFX.setSpeed(saved.speedMode || 'default', saved.customSpeed ?? 1);
+      if (Array.isArray(saved.gains)) {
+        saved.gains.forEach((g, idx) => AudioFX.setBand(idx, g));
+      }
+      if (saved.eqPreset && saved.eqPreset !== 'custom') {
+        AudioFX.setPreset(saved.eqPreset);
+      }
+      AudioFX.setPreamp(saved.preampGain ?? saved.preampDb ?? 0);
+      AudioFX.setSpaceConfig({
+        mode: saved.spaceMode || 'normal',
+        intensity: saved.spaceIntensity ?? 85,
+        speed: saved.spaceSpeed ?? 0.2,
+      });
+      if (saved.reverbMode && AudioFX.setReverbMode) {
+        AudioFX.setReverbMode(saved.reverbMode);
+      }
+      if (saved.reverb !== undefined) {
+        AudioFX.setReverb(saved.reverb);
+      }
+      if (saved.lyricsOffsetMs !== undefined && Number(cfg.lyricsOffsetMs) !== Number(saved.lyricsOffsetMs)) {
+        NexoryStore.patch({ lyricsOffsetMs: Number(saved.lyricsOffsetMs) || 0 });
+      }
+    } else if (st.baselineFx) {
+      const b = st.baselineFx;
+      st.baselineFx = null;
+      AudioFX.setSpeed(b.speedMode || 'default', b.customSpeed ?? 1);
+      if (Array.isArray(b.gains)) {
+        b.gains.forEach((g, idx) => AudioFX.setBand(idx, g));
+      }
+      if (b.eqPreset && b.eqPreset !== 'custom') {
+        AudioFX.setPreset(b.eqPreset);
+      }
+      AudioFX.setPreamp(b.preampDb ?? 0);
+      AudioFX.setSpaceConfig({
+        mode: b.spaceMode || 'normal',
+        intensity: b.spaceIntensity ?? 85,
+        speed: b.spaceSpeed ?? 0.2,
+      });
+      if (b.reverbMode && AudioFX.setReverbMode) {
+        AudioFX.setReverbMode(b.reverbMode);
+      }
+      AudioFX.setReverb(b.reverb ?? 0);
+      if (st.baselineLyricsOffsetMs !== null) {
+        const prevOff = st.baselineLyricsOffsetMs;
+        st.baselineLyricsOffsetMs = null;
+        if (Number(cfg.lyricsOffsetMs) !== prevOff) {
+          NexoryStore.patch({ lyricsOffsetMs: prevOff });
+        }
+      }
+    }
+    syncSettingsControls();
+    updateFxSummary();
+  }
+
+  // ===== PLAYBACK ENGINE (PER-DECK _deckSeq + GAPLESS STANDBY PRELOAD + ZERO DOUBLE-SKIP) =====
   function playQueue(tracks, index = 0, isWave = false, contextLabel = null) {
     if (!tracks || !tracks.length) return;
+    invalidateStandbyPreload();
     st.queue = tracks.map((t) => ({ ...t }));
     st.queueIdx = Math.max(0, Math.min(index, st.queue.length - 1));
     st.isWaveQueue = isWave;
     if (contextLabel) st.queueContext = contextLabel;
     else if (!isWave) st.queueContext = 'Очередь воспроизведения';
-    loadCurrentTrack(true);
-    if (st.view === 'player') renderMainPlayerQueue();
+    loadCurrentTrack(true, false);
+    if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
   }
 
-  async function loadCurrentTrack(autoplay = true) {
+  async function maybePreloadNextTrack() {
+    const cfg = NexoryStore.get();
+    const fx = AudioFX.getState();
+    if (st.repeat === 'one') return;
+    if (cfg.gapless === false && !fx.crossfade) return;
+    if (st.loadingTrack || st.nextInFlight) return;
+    const cand = getNextQueueCandidate();
+    const nextT = cand?.track;
+    if (!nextT) return;
+    const k = trackKey(nextT);
+    if (!k) return;
+    if (st.standbyPreload && st.standbyPreload.trackKey === k) return;
+    if (st.preloadInFlightKey === k) return;
+
+    st.preloadInFlightKey = k;
+    try {
+      const url = await NexoryApi.resolvePlayableUrl(nextT);
+      if (st.preloadInFlightKey !== k) return;
+      const stillNext = getNextQueueCandidate()?.track;
+      if (!stillNext || trackKey(stillNext) !== k) return;
+      const ok = AudioFX.preloadStandby(url);
+      if (ok) {
+        st.standbyPreload = { trackKey: k, playableUrl: url, ready: true };
+      }
+    } catch {
+      // Ignore preload errors; loadCurrentTrack will resolve normally on advance
+    } finally {
+      if (st.preloadInFlightKey === k) st.preloadInFlightKey = null;
+    }
+  }
+
+  async function loadCurrentTrack(autoplay = true, useCrossfade = false, initialSeekSec = null) {
     const track = currentTrack();
     if (!track) return;
-    st.crossfadeTriggered = false;
+    const seq = ++st.loadSeq;
+    const k = trackKey(track);
+    st.loadingTrack = true;
+    st.shuffledNextIdx = -1;
+
+    applyPerTrackAudioSettings(track);
     updateNowPlayingUI(track);
+    updateNextTrackPreview();
     recordRecent(track);
     if (st.lyricsOpen || NexoryStore.get().overlay?.enabled) loadLyricsForCurrent();
 
     try {
       AudioFX.attachDecks(deckA, deckB);
-      AudioFX.resumeIfNeeded();
-      const playableUrl = await NexoryApi.resolvePlayableUrl(track);
-      if (trackKey(currentTrack()) !== trackKey(track)) return;
-      await AudioFX.crossfadeTo(playableUrl, autoplay);
+      await AudioFX.resumeIfNeeded();
+
+      const preloadedMatch = Boolean(
+        st.standbyPreload &&
+        st.standbyPreload.trackKey === k &&
+        st.standbyPreload.playableUrl
+      );
+      const playableUrl = preloadedMatch
+        ? st.standbyPreload.playableUrl
+        : await NexoryApi.resolvePlayableUrl(track);
+
+      if (seq !== st.loadSeq || trackKey(currentTrack()) !== k) return;
+
+      const newEl = await AudioFX.crossfadeTo(playableUrl, autoplay, useCrossfade, preloadedMatch);
+      if (seq !== st.loadSeq || trackKey(currentTrack()) !== k) {
+        try { newEl?.pause?.(); } catch {}
+        return;
+      }
+
+      // Assign monotonic _deckSeq ONLY after crossfadeTo succeeds and newEl is active!
+      if (newEl) {
+        newEl._deckSeq = ++st.deckSeqCounter;
+      }
+      st.standbyPreload = null;
+      st.preloadInFlightKey = null;
+
+      if (Number.isFinite(initialSeekSec) && initialSeekSec > 0 && newEl) {
+        const applyInitSeek = () => {
+          if (seq !== st.loadSeq) return;
+          if (Number.isFinite(newEl.duration) && newEl.duration > 0) {
+            newEl.currentTime = Math.min(newEl.duration - 0.5, Math.max(0, initialSeekSec));
+            st.smoothAnchorAudio = newEl.currentTime;
+            st.smoothAnchorPerf = performance.now();
+            updateDockProgressUI((newEl.currentTime / newEl.duration) * 100);
+          }
+        };
+        if (newEl.readyState >= 1) applyInitSeek();
+        else newEl.addEventListener('loadedmetadata', applyInitSeek, { once: true });
+      }
+
+      st.smoothAnchorAudio = newEl?.currentTime || 0;
+      st.smoothAnchorPerf = performance.now();
+      saveLastSession(true);
       syncDiscord(true);
       pushOverlay(true);
       if (NexoryStore.get().autoCacheListened && track.source !== 'local' && !isCached(track)) {
         cacheTrackOffline(track, true);
       }
     } catch (e) {
-      toast(e.message || 'Не удалось воспроизвести трек');
+      if (seq === st.loadSeq) toast(e.message || 'Не удалось воспроизвести трек');
     } finally {
-      syncPlayIcons();
-      refreshActiveHighlights();
+      if (seq === st.loadSeq) {
+        st.loadingTrack = false;
+        syncPlayIcons();
+        refreshActiveHighlights();
+      }
     }
   }
 
   function recordRecent(track) {
-    const cfg = NexoryStore.get();
-    const k = trackKey(track);
-    const next = [track, ...(cfg.recent || []).filter((x) => trackKey(x) !== k)].slice(0, 40);
-    NexoryStore.patch({ recent: next });
+    if (!track) return;
+    if (typeof NexoryStore.addRecent === 'function') {
+      NexoryStore.addRecent(track);
+    } else {
+      const cfg = NexoryStore.get();
+      const k = trackKey(track);
+      const next = [{ ...track, playedAt: Date.now() }, ...(cfg.recent || []).filter((x) => trackKey(x) !== k)].slice(0, 60);
+      NexoryStore.patch({ recent: next });
+    }
+  }
+
+  function extractDockCoverColor(coverUrl) {
+    const el = $('dock-bg-color');
+    if (!el) return;
+    if (!coverUrl || coverUrl === FALLBACK_ART) {
+      el.style.backgroundImage = '';
+      el.style.backgroundColor = 'rgba(255, 255, 255, 0.04)';
+      return;
+    }
+    el.style.backgroundImage = `url("${coverUrl}")`;
+  }
+
+  function triggerTitleArtistAnimation() {
+    for (const [tId, aId] of [['np-title', 'np-artist'], ['fp-title', 'fp-artist']]) {
+      const tEl = $(tId);
+      const aEl = $(aId);
+      if (tEl) {
+        tEl.classList.remove('animate-track-title-in');
+        void tEl.offsetWidth;
+        tEl.classList.add('animate-track-title-in');
+      }
+      if (aEl) {
+        aEl.classList.remove('animate-track-artist-in');
+        void aEl.offsetWidth;
+        aEl.classList.add('animate-track-artist-in');
+      }
+    }
   }
 
   function updateNowPlayingUI(track) {
     const cover = track?.cover || FALLBACK_ART;
     const title = track?.title || 'Ничего не играет';
     const artist = track?.artist || '—';
+    const k = trackKey(track);
+    const trackChanged = k !== st.lastTrackUiKey;
+    st.lastTrackUiKey = k;
 
     $('dock-cover-img').src = cover;
     if ($('dock-bg-cover')) $('dock-bg-cover').style.backgroundImage = `url("${cover}")`;
+    extractDockCoverColor(cover);
     $('dock-title').textContent = title;
     $('dock-artist').textContent = artist;
 
     $('np-cover-img').src = cover;
+    if ($('np-cover-bg')) $('np-cover-bg').style.backgroundImage = `url("${cover}")`;
     $('np-artist-avatar').src = cover;
     $('np-title').textContent = title;
     $('np-artist').textContent = artist;
 
     $('fp-cover-img').src = cover;
+    if ($('fp-cover-bg')) $('fp-cover-bg').style.backgroundImage = `url("${cover}")`;
     $('fp-artist-avatar').src = cover;
     $('fp-title').textContent = title;
     $('fp-artist').textContent = artist;
     $('fp-ambient-bg').style.backgroundImage = `url("${cover}")`;
     $('fp-large-bleed').style.backgroundImage = `url("${cover}")`;
 
-    $('mini-cover-img').src = cover;
-    $('mini-title').textContent = title;
-    $('mini-artist').textContent = artist;
+    if (window.NexoryMiniPlayer?.syncTrack) {
+      window.NexoryMiniPlayer.syncTrack(track);
+    } else {
+      $('mini-cover-img').src = cover;
+      $('mini-title').textContent = title;
+      $('mini-artist').textContent = artist;
+    }
+
+    if (trackChanged) {
+      triggerTitleArtistAnimation();
+      if (NexoryStore.get().adaptcover) applyAdaptCoverForCurrent();
+    }
 
     syncLikeButtons();
+    syncDislikeButtons();
     if ('mediaSession' in navigator && track) {
       try {
         navigator.mediaSession.metadata = new MediaMetadata({
@@ -1052,45 +1329,96 @@
     else a.pause();
   }
 
-  async function nextTrack(fromEnded = false) {
-    if (!st.queue.length) return;
-    if (fromEnded && st.repeat === 'one') {
-      const a = activeAudio();
-      a.currentTime = 0;
-      a.play().catch(() => {});
-      return;
-    }
-    let nextIdx;
-    if (st.shuffle && st.queue.length > 1) {
-      do { nextIdx = Math.floor(Math.random() * st.queue.length); } while (nextIdx === st.queueIdx);
-    } else {
-      nextIdx = st.queueIdx + 1;
-    }
-    if (nextIdx >= st.queue.length) {
-      if (st.isWaveQueue) {
-        try {
-          const more = await NexoryApi.waveFetch();
-          if (more.length) {
-            st.queue.push(...more);
-            st.queueIdx = nextIdx;
-            loadCurrentTrack(true);
-            return;
-          }
-        } catch {}
+  async function nextTrack(fromEnded = false, fromCrossfade = false) {
+    if (!st.queue.length || st.nextInFlight) return;
+    if (fromCrossfade && st.loadingTrack) return;
+
+    st.nextInFlight = true;
+    const myGen = ++st.nextGen;
+
+    try {
+      if (fromEnded && st.repeat === 'one') {
+        const a = activeAudio();
+        recordSeekTime();
+        a.currentTime = 0;
+        a._deckSeq = ++st.deckSeqCounter;
+        st.autoAdvanceFiredDeckSeq = 0;
+        st.endedFallbackFiredDeckSeq = 0;
+        st.smoothAnchorAudio = 0;
+        st.smoothAnchorPerf = performance.now();
+        a.play().catch(() => {});
+        return;
       }
-      if (st.repeat === 'all') nextIdx = 0;
-      else return;
+
+      const cfg = NexoryStore.get();
+      let nextIdx;
+      if (st.shuffle && st.queue.length > 1) {
+        if (st.shuffledNextIdx >= 0 && st.shuffledNextIdx < st.queue.length && st.shuffledNextIdx !== st.queueIdx) {
+          nextIdx = st.shuffledNextIdx;
+        } else {
+          do { nextIdx = Math.floor(Math.random() * st.queue.length); } while (nextIdx === st.queueIdx);
+        }
+        st.shuffledNextIdx = -1;
+      } else {
+        nextIdx = st.queueIdx + 1;
+      }
+
+      if (nextIdx >= st.queue.length) {
+        if (st.isWaveQueue) {
+          st.loadingTrack = true;
+          try {
+            const more = filterNonDisliked(await NexoryApi.waveFetch());
+            if (st.nextGen !== myGen) return;
+            if (more.length > 0) {
+              st.queue.push(...more);
+              st.queueIdx = nextIdx;
+              st.loadingTrack = false;
+              loadCurrentTrack(true, fromCrossfade || AudioFX.getState().crossfade);
+              return;
+            }
+          } catch {}
+          st.loadingTrack = false;
+        } else if (cfg.queueSimilar && st.repeat !== 'all' && currentTrack()) {
+          st.loadingTrack = true;
+          try {
+            const sim = filterNonDisliked(await NexoryApi.fetchWaveByTrack(currentTrack()));
+            if (st.nextGen !== myGen) return;
+            if (sim.length > 0) {
+              st.queue.push(...sim);
+              st.queueIdx = nextIdx;
+              st.loadingTrack = false;
+              loadCurrentTrack(true, fromCrossfade || AudioFX.getState().crossfade);
+              return;
+            }
+          } catch {}
+          st.loadingTrack = false;
+        }
+
+        if (st.repeat === 'all') nextIdx = 0;
+        else return;
+      }
+
+      st.queueIdx = nextIdx;
+      const allowFade = !fromEnded && (fromCrossfade || AudioFX.getState().crossfade);
+      loadCurrentTrack(true, allowFade);
+    } finally {
+      if (st.nextGen === myGen) st.nextInFlight = false;
     }
-    st.queueIdx = nextIdx;
-    loadCurrentTrack(true);
   }
 
   function prevTrack() {
     if (!st.queue.length) return;
     const a = activeAudio();
-    if (a.currentTime > 3) { a.currentTime = 0; return; }
+    if (a.currentTime > 3) {
+      recordSeekTime();
+      a.currentTime = 0;
+      st.smoothAnchorAudio = 0;
+      st.smoothAnchorPerf = performance.now();
+      return;
+    }
+    invalidateStandbyPreload();
     st.queueIdx = st.queueIdx > 0 ? st.queueIdx - 1 : (st.repeat === 'all' ? st.queue.length - 1 : 0);
-    loadCurrentTrack(true);
+    loadCurrentTrack(true, AudioFX.getState().crossfade);
   }
 
   function toggleLike(track) {
@@ -1148,13 +1476,24 @@
     }
   }
 
+  function syncDislikeButtons() {
+    const disliked = isDisliked(currentTrack());
+    for (const btnId of ['np-btn-dislike', 'fp-btn-dislike']) {
+      $(btnId)?.classList.toggle('disliked', disliked);
+    }
+  }
+
   function syncPlayIcons() {
     const playing = !activeAudio().paused && !!currentTrack();
     const cls = playing ? 'ico-pause' : 'ico-play';
     $('dock-play-ico').className = `ico ${cls}`;
     $('np-play-ico').className = `ico ${cls}`;
     $('fp-play-ico').className = `ico ${cls}`;
-    $('mini-play-ico').className = `ico ${cls}`;
+    if (window.NexoryMiniPlayer?.syncPlayState) {
+      window.NexoryMiniPlayer.syncPlayState(playing);
+    } else if ($('mini-play-ico')) {
+      $('mini-play-ico').className = `ico ${cls}`;
+    }
     $('wave-play-ico').className = `ico ico-sm ${playing && st.isWaveQueue ? 'ico-pause' : 'ico-play'}`;
     $('wave-play-label').textContent = playing && st.isWaveQueue ? 'Пауза' : 'Слушать';
     $('full-player').classList.toggle('paused', !playing);
@@ -1164,11 +1503,15 @@
     const rep = st.repeat !== 'off';
     for (const id of ['btn-repeat', 'np-btn-repeat', 'fp-btn-repeat']) $(id)?.classList.toggle('active', rep);
     for (const id of ['btn-shuffle', 'np-btn-shuffle', 'fp-btn-shuffle']) $(id)?.classList.toggle('active', st.shuffle);
+    if (window.NexoryMiniPlayer?.syncModes) {
+      window.NexoryMiniPlayer.syncModes(st.repeat, st.shuffle);
+    }
+    updateNextTrackPreview();
   }
 
   function refreshActiveHighlights() {
     if (st.view === 'home') renderHomeSections();
-    if (st.view === 'player') renderMainPlayerQueue();
+    if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
     if (st.view === 'library') renderLibrary();
   }
 
@@ -1181,13 +1524,15 @@
     if (!force && key === st.lastDiscordKey) return;
     st.lastDiscordKey = key;
     if (!cfg.discordEnabled) {
-      $('discord-status-pill').textContent = 'Отключено';
-      $('discord-status-pill').classList.remove('ok');
+      if ($('discord-status-pill')) {
+        $('discord-status-pill').textContent = 'Отключено';
+        $('discord-status-pill').classList.remove('ok');
+      }
       NexoryDesktop.discordUpdate({ enabled: false }).catch(() => {});
       return;
     }
     if (!cfg.discordClientId) {
-      $('discord-status-pill').textContent = 'Укажите App ID';
+      if ($('discord-status-pill')) $('discord-status-pill').textContent = 'Укажите App ID';
       return;
     }
     try {
@@ -1201,35 +1546,74 @@
         elapsedSec: a.currentTime || 0,
         durationSec: a.duration || (t?.durationMs ? t.durationMs / 1000 : 0),
       });
-      $('discord-status-pill').textContent = res === 'connected' ? 'Активно в Discord' : 'Готово';
-      $('discord-status-pill').classList.toggle('ok', res === 'connected');
-    } catch (e) {
-      $('discord-status-pill').textContent = 'Discord не найден';
-      $('discord-status-pill').classList.remove('ok');
+      if ($('discord-status-pill')) {
+        $('discord-status-pill').textContent = res === 'connected' ? 'Активно в Discord' : 'Готово';
+        $('discord-status-pill').classList.toggle('ok', res === 'connected');
+      }
+    } catch {
+      if ($('discord-status-pill')) {
+        $('discord-status-pill').textContent = 'Discord не найден';
+        $('discord-status-pill').classList.remove('ok');
+      }
+    }
+  }
+
+  function resolveAccentCssColor() {
+    try {
+      const raw = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+      if (!raw) return '#ffffff';
+      if (raw.startsWith('#') || raw.startsWith('rgb')) return raw;
+      return `hsl(${raw})`;
+    } catch {
+      return '#ffffff';
     }
   }
 
   function pushOverlay(force = false) {
     const cfg = NexoryStore.get();
-    if (!cfg.overlay?.enabled) return;
+    const ov = cfg.overlay || {};
+    const ovMode = ov.mode || (ov.enabled ? 'card' : 'disabled');
+    if (!ov.enabled || ovMode === 'disabled') return;
     const now = performance.now();
     if (!force && now - st.lastOverlayPush < 500) return;
     st.lastOverlayPush = now;
+
     const t = currentTrack();
     const a = activeAudio();
-    const pct = a.duration ? (a.currentTime / a.duration) * 100 : 0;
+    const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (t?.durationMs ? t.durationMs / 1000 : 0);
+    const cur = Number.isFinite(a.currentTime) ? a.currentTime : 0;
+    const pct = dur > 0 ? (cur / dur) * 100 : 0;
+    const lyricText = window.NexoryKaraoke?.getActiveLineText?.() || '';
+
     NexoryDesktop.overlayUpdate({
+      enabled: true,
+      mode: ovMode,
+      position: ov.position || 'bottom-right',
+      border: ov.border || 'default',
+      opacity: ov.opacity ?? 0.88,
+      size: Math.round((ov.size ?? 1) * 100),
+      accent: resolveAccentCssColor(),
+      font: cfg.font || 'YS Text',
       title: t?.title || 'Nexory',
       artist: t?.artist || '',
-      lyric: st.activeLyricText || '',
+      lyric: lyricText,
       cover: t?.cover || FALLBACK_ART,
-      playing: !a.paused,
+      playing: !a.paused && Boolean(t),
+      loading: Boolean(st.loadingTrack),
       progress: pct,
-      opacity: cfg.overlay.opacity ?? 0.88,
+      cur,
+      dur,
+      currentTime: cur,
+      duration: dur,
+      repeat: st.repeat,
+      repeatMode: st.repeat === 'off' ? 'none' : st.repeat,
+      shuffle: st.shuffle,
+      isShuffled: st.shuffle,
+      volume: a?.volume ?? st.lastVolume,
     }).catch(() => {});
   }
 
-  // ===== FULL-SCREEN PLAYER & PROGRESSIVE BLUR KARAOKE =====
+  // ===== FULL-SCREEN PLAYER & KARAOKE DELEGATION (NexoryKaraoke) =====
   function openFullPlayer(withLyrics = null) {
     st.fpOpen = true;
     $('full-player').classList.add('open');
@@ -1238,6 +1622,10 @@
       st.lyricsOpen = withLyrics;
       $('full-player').classList.toggle('lyrics-on', st.lyricsOpen);
       $('btn-fp-lyrics').classList.toggle('active', st.lyricsOpen);
+      if (st.lyricsOpen && viewMode === 'cover') {
+        NexoryStore.patch({ fpViewMode: 'both' });
+        applyAppearance();
+      }
     } else if (viewMode === 'lyrics') {
       st.lyricsOpen = true;
       $('full-player').classList.add('lyrics-on');
@@ -1254,65 +1642,42 @@
 
   async function loadLyricsForCurrent() {
     const track = currentTrack();
-    const box = $('fp-lyrics-box');
-    if (!track) { box.innerHTML = `<div class="lyrics-empty">Включи трек, чтобы увидеть текст</div>`; return; }
+    if (!track) {
+      window.NexoryKaraoke?.reset?.();
+      window.NexoryKaraoke?.renderLyrics?.({ synced: [], plain: '' }, NexoryStore.get());
+      return;
+    }
     const k = trackKey(track);
-    if (st.lyricsCache.has(k)) { renderLyricsBox(st.lyricsCache.get(k)); return; }
-    box.innerHTML = `<div class="lyrics-empty">Ищем текст песни...</div>`;
+    if (st.lyricsCache.has(k)) {
+      window.NexoryKaraoke?.renderLyrics?.(st.lyricsCache.get(k), NexoryStore.get());
+      window.NexoryKaraoke?.syncTick?.(getSmoothTime(), 0, NexoryStore.get());
+      return;
+    }
+    window.NexoryKaraoke?.renderLyrics?.({ loading: true }, NexoryStore.get());
     const res = await NexoryApi.fetchLyrics(track);
     st.lyricsCache.set(k, res);
-    if (trackKey(currentTrack()) === k) renderLyricsBox(res);
-  }
-
-  function formatLyricLineHtml(text) {
-    // Style parenthesized backing vocals like Dotify Screenshot 1: "(they cut off)"
-    return escHtml(text).replace(/(\([^)]+\))/g, '<span class="lyric-backing">$1</span>');
-  }
-
-  function renderLyricsBox(data) {
-    st.activeLyrics = data;
-    st.activeLyricIdx = -1;
-    st.activeLyricText = '';
-    const box = $('fp-lyrics-box');
-    if (data?.synced?.length) {
-      box.innerHTML = data.synced.map((l, i) => `
-        <div class="lyric-line" data-lidx="${i}" data-ltime="${l.time}" data-dist="3">${formatLyricLineHtml(l.text)}</div>`).join('');
-      syncLyricsHighlight();
-    } else if (data?.plain) {
-      box.innerHTML = `<div class="lyrics-plain">${escHtml(data.plain)}</div>`;
-    } else {
-      box.innerHTML = `<div class="lyrics-empty">Текст для этого трека не найден</div>`;
+    if (trackKey(currentTrack()) === k) {
+      window.NexoryKaraoke?.renderLyrics?.(res, NexoryStore.get());
+      window.NexoryKaraoke?.syncTick?.(getSmoothTime(), 0, NexoryStore.get());
     }
   }
 
-  function syncLyricsHighlight() {
-    if (!st.activeLyrics?.synced?.length) return;
-    const offsetSec = (Number(NexoryStore.get().lyricsOffsetMs) || 0) / 1000;
-    const t = activeAudio().currentTime + 0.14 + offsetSec;
-    const lines = st.activeLyrics.synced;
-    let idx = -1;
-    for (let i = 0; i < lines.length; i++) {
-      if (t >= lines[i].time) idx = i;
-      else break;
+  function getSmoothTime() {
+    const a = activeAudio();
+    if (!a) return 0;
+    if (a.paused || !st.smoothAnchorPerf) return a.currentTime || 0;
+    const elapsed = (performance.now() - st.smoothAnchorPerf) / 1000;
+    const est = st.smoothAnchorAudio + elapsed * (a.playbackRate || 1);
+    const raw = a.currentTime || 0;
+    if (Math.abs(est - raw) > 0.35) {
+      st.smoothAnchorAudio = raw;
+      st.smoothAnchorPerf = performance.now();
+      return raw;
     }
-    if (idx === st.activeLyricIdx) return;
-    st.activeLyricIdx = idx;
-    st.activeLyricText = idx >= 0 ? lines[idx].text : '';
-    pushOverlay(true);
-
-    if (!st.fpOpen || !st.lyricsOpen) return;
-    const nodes = qsa('.lyric-line', $('fp-lyrics-box'));
-    nodes.forEach((n, i) => {
-      const dist = idx < 0 ? 1 : Math.abs(i - idx);
-      n.classList.toggle('active', i === idx);
-      n.setAttribute('data-dist', String(Math.min(3, dist)));
-    });
-    if (idx >= 0 && nodes[idx]) {
-      nodes[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    return est;
   }
 
-  // ===== 7 SEEKBAR STYLES + LIVE FFT ANALYSER (DRAWN ON BOTH MAIN PLAYER & FULL PLAYER) =====
+  // ===== 7 SEEKBAR STYLES + LIVE FFT ANALYSER =====
   function getWaveformSeed(key, count = 48) {
     const ck = `${key}:${count}`;
     if (st.seekBarsCache.has(ck)) return st.seekBarsCache.get(ck);
@@ -1331,6 +1696,13 @@
 
   function drawSeekCanvas(canvas, now, lightOnDark) {
     if (!canvas) return;
+    const cfg = NexoryStore.get();
+    const visPlacement = cfg.visPlacement || (cfg.fpVisualizer === false ? 'off' : 'strip');
+    if (visPlacement === 'slider' && window.NexoryKaraoke?.drawVisualizer) {
+      window.NexoryKaraoke.drawVisualizer(canvas, cfg, activeAudio(), now);
+      return;
+    }
+
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -1346,7 +1718,6 @@
     const a = activeAudio();
     const dur = a.duration || 0;
     const pct = dur > 0 ? Math.max(0, Math.min(1, a.currentTime / dur)) : 0;
-    const cfg = NexoryStore.get();
     const style = cfg.seekStyle || 'classic';
     const mid = h / 2;
     const splitX = w * pct;
@@ -1407,11 +1778,28 @@
   }
 
   function animLoop(now) {
-    const saver = NexoryStore.get().resourceSaver;
+    const dt = st.lastAnimFrame ? Math.min(0.05, (now - st.lastAnimFrame) / 1000) : 0.016;
+    st.lastAnimFrame = now;
+    const cfg = NexoryStore.get();
+    const saver = cfg.resourceSaver;
     const pausedBySaver = (saver === 'background' && !st.winFocused) || (saver === 'minimized' && document.hidden);
     if (!pausedBySaver) {
-      if (st.fpOpen) drawSeekCanvas($('fp-seek-canvas'), now, true);
-      if (st.view === 'player') drawSeekCanvas($('np-seek-canvas'), now, false);
+      const a = activeAudio();
+      if (st.fpOpen) {
+        drawSeekCanvas($('fp-seek-canvas'), now, true);
+        if (window.NexoryKaraoke?.drawVisualizer) {
+          window.NexoryKaraoke.drawVisualizer($('fp-vis-canvas'), cfg, a, now);
+        }
+        if (st.lyricsOpen) {
+          window.NexoryKaraoke?.syncTick?.(getSmoothTime(), dt, cfg);
+        }
+      }
+      if (st.view === 'player') {
+        drawSeekCanvas($('np-seek-canvas'), now, false);
+        if (window.NexoryKaraoke?.drawVisualizer) {
+          window.NexoryKaraoke.drawVisualizer($('np-vis-canvas'), cfg, a, now);
+        }
+      }
     }
     requestAnimationFrame(animLoop);
   }
@@ -1422,20 +1810,16 @@
     ev.stopPropagation();
     if (!track) return;
     const menu = $('ctx-menu');
-    const liked = isLiked(track);
-    const cached = isCached(track);
-    menu.innerHTML = `
-      <button class="ctx-item" data-cact="play-next">Включить следующим</button>
-      <button class="ctx-item" data-cact="add-queue">Добавить в конец очереди</button>
-      <button class="ctx-item" data-cact="add-pl">Добавить в плейлист...</button>
-      <button class="ctx-item" data-cact="like">${liked ? 'Убрать из любимых' : 'Добавить в любимые'}</button>
-      ${track.source !== 'local' ? `<button class="ctx-item" data-cact="cache">${cached ? 'Уже в офлайн-кэше ✓' : 'Скачать в офлайн-кэш'}</button>` : ''}
-      <div class="ctx-sep"></div>
-      <button class="ctx-item" data-cact="copy">Скопировать название</button>
-      <button class="ctx-item" data-cact="full">Открыть в полноэкранном</button>
-    `;
+    menu.innerHTML = window.NexoryLibraryUI?.buildContextMenuHtml
+      ? window.NexoryLibraryUI.buildContextMenuHtml(track, extra)
+      : `
+        <button class="ctx-item" data-cact="play-next">Играть далее</button>
+        <button class="ctx-item" data-cact="add-queue">Добавить в очередь</button>
+        <button class="ctx-item" data-cact="add-pl">Добавить в плейлист</button>
+        <button class="ctx-item" data-cact="like">${isLiked(track) ? 'Убрать лайк' : 'Мне нравится'}</button>
+      `;
     menu.style.left = `${Math.min(window.innerWidth - 230, ev.clientX)}px`;
-    menu.style.top = `${Math.min(window.innerHeight - 260, ev.clientY)}px`;
+    menu.style.top = `${Math.min(window.innerHeight - 360, ev.clientY)}px`;
     menu.classList.add('open');
 
     menu.onclick = (e) => {
@@ -1443,21 +1827,26 @@
       if (!btn) return;
       const a = btn.dataset.cact;
       menu.classList.remove('open');
+      if (window.NexoryLibraryUI?.handleContextAction?.(a, track, extra)) return;
       if (a === 'play-next') {
         st.queue.splice(st.queueIdx + 1, 0, { ...track });
+        invalidateStandbyPreload();
         toast('Поставлено следующим в очередь');
-        if (st.view === 'player') renderMainPlayerQueue();
+        if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
+        else updateNextTrackPreview();
       } else if (a === 'add-queue') {
         st.queue.push({ ...track });
+        invalidateStandbyPreload();
         toast('Добавлено в очередь');
-        if (st.view === 'player') renderMainPlayerQueue();
+        if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
+        else updateNextTrackPreview();
       } else if (a === 'add-pl') openAddToPlaylistModal(track);
       else if (a === 'like') toggleLike(track);
       else if (a === 'cache') cacheTrackOffline(track);
       else if (a === 'copy') {
         navigator.clipboard?.writeText(`${track.artist} — ${track.title}`).catch(() => {});
         toast('Скопировано');
-      } else if (a === 'full') openFullPlayer(null);
+      }
     };
   }
 
@@ -1470,13 +1859,12 @@
     refreshStorageUI();
     refreshAudioDevicesUI();
     const auto = await NexoryDesktop.getAutostart().catch(() => false);
-    $('sw-autostart').classList.toggle('on', Boolean(auto));
+    $('sw-autostart')?.classList.toggle('on', Boolean(auto));
   }
 
   function closeSettingsOverlay() {
     document.body.classList.remove('settings-open');
-    $('settings-overlay').classList.remove('open');
-    st.recordingHotkey = null;
+    $('settings-overlay')?.classList.remove('open');
   }
 
   function selectSettingsPane(pane) {
@@ -1507,6 +1895,7 @@
     const sel = $('sel-audio-device');
     if (!sel) return;
     const devs = await AudioFX.listOutputDevices();
+    st.knownOutputDevices = devs;
     const cur = AudioFX.getState().outputDeviceId || 'default';
     sel.innerHTML = devs.length
       ? devs.map((d) => `<option value="${escHtml(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${escHtml(d.label)}</option>`).join('')
@@ -1515,61 +1904,40 @@
 
   async function refreshStorageUI() {
     const stats = await NexoryDesktop.getStorageStats().catch(() => null);
-    if (stats) {
+    if (stats && $('storage-stats-text')) {
       $('storage-stats-text').textContent = `Кэш: ${fmtBytes(stats.cacheBytes)} (${stats.cacheCount} тр.) · Обложки: ${fmtBytes(stats.coversBytes)} · Локальные: ${stats.localCount} тр. (${fmtBytes(stats.localBytes)})`;
     }
     const cfg = NexoryStore.get();
     const folders = cfg.localFolders || [];
-    $('storage-folders-list').innerHTML = folders.length
-      ? folders.map((f) => `
-          <div class="pl-pick-row">
-            <span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f)}</span>
-            <button class="btn-secondary btn-danger" style="height:26px;font-size:11.5px;padding:0 10px" data-rm-folder="${escHtml(f)}">Удалить</button>
-          </div>`).join('')
-      : `<div style="font-size:12.5px;color:var(--text-tertiary)">Папки локальной музыки не добавлены</div>`;
+    if ($('storage-folders-list')) {
+      $('storage-folders-list').innerHTML = folders.length
+        ? folders.map((f) => `
+            <div class="pl-pick-row">
+              <span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f)}</span>
+              <button class="btn-secondary btn-danger" style="height:26px;font-size:11.5px;padding:0 10px" data-rm-folder="${escHtml(f)}">Удалить</button>
+            </div>`).join('')
+        : `<div style="font-size:12.5px;color:var(--text-tertiary)">Папки локальной музыки не добавлены</div>`;
+    }
 
     const cached = cfg.cachedTracks || [];
-    $('storage-cached-list').innerHTML = cached.length
-      ? cached.map((c) => `
-          <div class="pl-pick-row">
-            <span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(c.artist)} — ${escHtml(c.title)} (${fmtBytes(c.sizeBytes)})</span>
-            <button class="btn-secondary btn-danger" style="height:26px;font-size:11.5px;padding:0 10px" data-rm-cache="${escHtml(c.trackKey)}">Удалить</button>
-          </div>`).join('')
-      : `<div style="font-size:12.5px;color:var(--text-tertiary)">Кэшированных треков пока нет</div>`;
+    if ($('storage-cached-list')) {
+      $('storage-cached-list').innerHTML = cached.length
+        ? cached.map((c) => `
+            <div class="pl-pick-row">
+              <span style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(c.artist)} — ${escHtml(c.title)} (${fmtBytes(c.sizeBytes)})</span>
+              <button class="btn-secondary btn-danger" style="height:26px;font-size:11.5px;padding:0 10px" data-rm-cache="${escHtml(c.trackKey)}">Удалить</button>
+            </div>`).join('')
+        : `<div style="font-size:12.5px;color:var(--text-tertiary)">Кэшированных треков пока нет</div>`;
+    }
   }
 
   // ===== AUDIO FX MODAL =====
   function renderAudioFxModal() {
+    const cfg = NexoryStore.get();
     const s = AudioFX.getState();
-    qsa('#fx-speed-pills .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.speed === s.speedMode));
-    $('fx-custom-speed-wrap').classList.toggle('hidden', s.speedMode !== 'custom');
-    $('range-fx-speed').value = s.customSpeed;
-    $('val-fx-speed').textContent = `${Number(s.customSpeed).toFixed(2)}×`;
-    setSliderFill($('range-fx-speed'), $('fill-fx-speed'));
-
-    $('fx-eq-presets').innerHTML = Object.entries(AudioFX.PRESETS).map(([k, v]) => `
-      <button class="seg-btn ${s.eqPreset === k ? 'active' : ''}" data-eqpreset="${k}" style="padding:4px 10px;font-size:11.5px">
-        ${escHtml(v.label)}
-      </button>`).join('');
-
-    const labels = ['60', '150', '400', '1k', '2.4k', '15k'];
-    $('fx-eq-bars').innerHTML = AudioFX.FREQS.map((_, i) => {
-      const db = s.gains[i] || 0;
-      return `
-        <div class="eq-col">
-          <div class="eq-db" id="eq-db-${i}">${db > 0 ? '+' : ''}${db} dB</div>
-          <div class="eq-track" data-eq-band="${i}">
-            <div class="eq-zero-line"></div>
-            <div class="eq-track-fill" id="eq-fill-${i}" style="height:${((db + 12) / 24) * 100}%"></div>
-          </div>
-          <div class="eq-freq">${labels[i]}</div>
-        </div>`;
-    }).join('');
-
-    qsa('#fx-space-pills .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.space === s.spaceMode));
-    $('range-fx-reverb').value = s.reverb;
-    $('val-fx-reverb').textContent = `${s.reverb}%`;
-    setSliderFill($('range-fx-reverb'), $('fill-fx-reverb'));
+    if (window.NexorySettingsUI?.syncControls) {
+      window.NexorySettingsUI.syncControls({ ...cfg, currentTrackKey: trackKey(currentTrack()) }, s);
+    }
     updateFxSummary();
   }
 
@@ -1577,22 +1945,28 @@
     const s = AudioFX.getState();
     const p = [];
     if (s.speedMode !== 'default') p.push(`Скорость: ${s.speedMode}`);
-    if (s.eqPreset !== 'neutral') p.push(`EQ: ${AudioFX.PRESETS[s.eqPreset]?.label || 'Свой'}`);
+    if (s.eqPreset !== 'flat' && s.eqPreset !== 'neutral') p.push(`EQ: ${AudioFX.PRESETS[s.eqPreset]?.label || 'Свой'}`);
+    if (s.preampDb) p.push(`Preamp ${s.preampDb > 0 ? '+' : ''}${s.preampDb}дБ`);
     if (s.spaceMode !== 'normal') p.push(s.spaceMode.toUpperCase());
     if (s.reverb > 0) p.push(`Reverb ${s.reverb}%`);
     if (s.crossfade) p.push(`Кроссфейд ${s.crossfadeSec}с`);
     if (s.normalization) p.push('Нормализация');
-    if ($('fx-summary-text')) $('fx-summary-text').textContent = p.length ? p.join(' · ') : '6-полосный EQ, 8D / 16D, Reverb, Скорость';
+    if (s.ducking) p.push('Ducking');
+    if ($('fx-summary-text')) $('fx-summary-text').textContent = p.length ? p.join(' · ') : '6-полосный EQ, Preamp, 8D / 16D, Reverb, Скорость';
   }
 
   // ===== MODALS & LOCAL IMPORT HELPERS =====
   function openModal(id) { $(id)?.classList.add('open'); }
   function closeModal(id) { $(id)?.classList.remove('open'); }
 
-  function openAddToPlaylistModal(track) {
-    if (!track) return;
-    st.pendingAddTrack = track;
-    $('add-pl-track-name').textContent = `${track.title} — ${track.artist}`;
+  function openAddToPlaylistModal(trackOrList) {
+    if (!trackOrList) return;
+    const isMulti = Array.isArray(trackOrList);
+    if (isMulti && !trackOrList.length) return;
+    st.pendingAddTrack = trackOrList;
+    $('add-pl-track-name').textContent = isMulti
+      ? `Выбрано треков: ${trackOrList.length}`
+      : `${trackOrList.title} — ${trackOrList.artist}`;
     const pls = NexoryStore.get().playlists || [];
     $('add-pl-list').innerHTML = pls.length
       ? pls.map((p) => `<button class="pl-pick-row" data-pick-pl="${escHtml(p.id)}"><span style="font-weight:600;font-size:13px">${escHtml(p.name)}</span><span style="font-size:12px;color:var(--text-tertiary)">${(p.tracks || []).length} тр.</span></button>`).join('')
@@ -1623,32 +1997,594 @@
   }
 
   // ===== AUDIO DECK LISTENERS =====
+  function updateDockProgressUI(pct, curSec = null, durSec = null) {
+    const p = Math.max(0, Math.min(100, pct));
+    $('dock-progress-fill').style.width = `${p}%`;
+    if ($('dock-bg-prog')) $('dock-bg-prog').style.width = `${p}%`;
+    if ($('dock-ring-fill')) $('dock-ring-fill').style.strokeDashoffset = String((138.23 * (1 - p / 100)).toFixed(2));
+    if ($('dock-ring-rect-fill')) $('dock-ring-rect-fill').style.strokeDashoffset = String((168 * (1 - p / 100)).toFixed(2));
+    if (window.NexoryMiniPlayer?.updateProgress && curSec !== null && durSec !== null) {
+      window.NexoryMiniPlayer.updateProgress(curSec, durSec);
+    } else if ($('mini-progress-fill')) {
+      $('mini-progress-fill').style.width = `${p}%`;
+    }
+  }
+
   function bindDeckEvents(el) {
-    el.addEventListener('play', () => { if (el === activeAudio()) { syncPlayIcons(); refreshActiveHighlights(); syncDiscord(true); pushOverlay(true); } });
-    el.addEventListener('pause', () => { if (el === activeAudio()) { syncPlayIcons(); refreshActiveHighlights(); syncDiscord(true); pushOverlay(true); } });
-    el.addEventListener('ended', () => { if (el === activeAudio() && !st.crossfadeTriggered) nextTrack(true); });
+    el.addEventListener('play', () => {
+      if (el !== activeAudio()) return;
+      st.smoothAnchorAudio = el.currentTime || 0;
+      st.smoothAnchorPerf = performance.now();
+      syncPlayIcons(); refreshActiveHighlights(); syncDiscord(true); pushOverlay(true);
+    });
+    el.addEventListener('pause', () => {
+      if (el !== activeAudio()) return;
+      st.smoothAnchorAudio = el.currentTime || 0;
+      st.smoothAnchorPerf = performance.now();
+      saveLastSession(true);
+      syncPlayIcons(); refreshActiveHighlights(); syncDiscord(true); pushOverlay(true);
+    });
+    el.addEventListener('seeked', () => {
+      if (el !== activeAudio()) return;
+      st.smoothAnchorAudio = el.currentTime || 0;
+      st.smoothAnchorPerf = performance.now();
+      window.NexoryKaraoke?.syncTick?.(el.currentTime || 0, 0, NexoryStore.get());
+      pushOverlay(true);
+    });
+    el.addEventListener('ended', () => {
+      if (
+        el === activeAudio() &&
+        !st.loadingTrack &&
+        !st.nextInFlight &&
+        el._deckSeq &&
+        st.autoAdvanceFiredDeckSeq !== el._deckSeq &&
+        st.endedFallbackFiredDeckSeq !== el._deckSeq
+      ) {
+        st.autoAdvanceFiredDeckSeq = el._deckSeq;
+        st.endedFallbackFiredDeckSeq = el._deckSeq;
+        nextTrack(true, false);
+      }
+    });
     el.addEventListener('timeupdate', () => {
       if (el !== activeAudio()) return;
       const dur = el.duration || 0;
       const cur = el.currentTime || 0;
+      st.smoothAnchorAudio = cur;
+      st.smoothAnchorPerf = performance.now();
       const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
-      $('dock-progress-fill').style.width = `${pct}%`;
-      if ($('dock-bg-prog')) $('dock-bg-prog').style.width = `${pct}%`;
-      if ($('dock-ring-fill')) $('dock-ring-fill').style.strokeDashoffset = String((126 * (1 - pct / 100)).toFixed(2));
-      $('mini-progress-fill').style.width = `${pct}%`;
+      updateDockProgressUI(pct, cur, dur);
       $('fp-cur-time').textContent = fmtTime(cur);
       $('fp-dur-time').textContent = fmtTime(dur);
       $('np-cur-time').textContent = fmtTime(cur);
       $('np-dur-time').textContent = fmtTime(dur);
-      syncLyricsHighlight();
+      if (!st.fpOpen && (st.lyricsOpen || NexoryStore.get().overlay?.enabled)) {
+        window.NexoryKaraoke?.syncTick?.(cur, 0.016, NexoryStore.get());
+      }
+      saveLastSession(false);
       pushOverlay(false);
 
-      // Real Crossfade trigger near end of track!
+      const cfg = NexoryStore.get();
       const fx = AudioFX.getState();
-      if (fx.crossfade && dur > 10 && !st.crossfadeTriggered && st.repeat !== 'one' && (dur - cur) <= (fx.crossfadeSec || 4)) {
-        st.crossfadeTriggered = true;
-        nextTrack(false);
+      const fadeSec = Math.max(1, Math.min(12, Number(fx.crossfadeSec) || 4));
+
+      // Gapless standby preload window
+      if (
+        st.repeat !== 'one' &&
+        (cfg.gapless !== false || fx.crossfade) &&
+        !st.loadingTrack &&
+        !st.nextInFlight &&
+        Number.isFinite(dur) && dur > 0 &&
+        cur > 1.5 &&
+        (dur - cur) <= Math.max(10, fadeSec + 6)
+      ) {
+        maybePreloadNextTrack();
       }
+
+      // Per-deck monotonic _deckSeq crossfade auto-advance (SPEC.md §3.2)
+      if (!el._deckSeq || st.autoAdvanceFiredDeckSeq === el._deckSeq) return;
+      if (Date.now() - st.lastSeekAt < 2000) return;
+      if (st.loadingTrack || st.nextInFlight) return;
+      if (
+        fx.crossfade &&
+        st.repeat !== 'one' &&
+        !el.paused &&
+        Number.isFinite(dur) && dur > 0 &&
+        cur > 1.5 &&
+        dur > fadeSec + 4 &&
+        (dur - cur) <= fadeSec
+      ) {
+        st.autoAdvanceFiredDeckSeq = el._deckSeq;
+        nextTrack(false, true);
+      }
+    });
+  }
+
+  // ===== KEYBIND MATCHING & GLOBAL HOTKEYS SYNC =====
+  function normalizeComboStr(combo) {
+    if (!combo) return '';
+    const mapTok = (tok) => {
+      const t = tok.trim().toLowerCase();
+      if (t === 'control') return 'ctrl';
+      if (t === 'meta' || t === 'win') return 'super';
+      if (t === ',') return 'comma';
+      if (t === '.') return 'period';
+      if (t === '/') return 'slash';
+      if (t === '-') return 'minus';
+      if (t === '=') return 'equal';
+      if (t === '[') return 'bracketleft';
+      if (t === ']') return 'bracketright';
+      if (t.startsWith('key') && t.length === 4) return t.slice(3);
+      if (t.startsWith('digit') && t.length === 6) return t.slice(5);
+      return t;
+    };
+    const parts = String(combo).split('+').map(mapTok).filter(Boolean);
+    const mods = [];
+    const keys = [];
+    for (const p of parts) {
+      if (['ctrl', 'alt', 'shift', 'super'].includes(p)) {
+        if (!mods.includes(p)) mods.push(p);
+      } else {
+        keys.push(p);
+      }
+    }
+    mods.sort();
+    return [...mods, ...keys].join('+');
+  }
+
+  function eventToNormalizedCombo(e) {
+    const mods = [];
+    if (e.ctrlKey) mods.push('ctrl');
+    if (e.altKey) mods.push('alt');
+    if (e.shiftKey) mods.push('shift');
+    if (e.metaKey) mods.push('super');
+    mods.sort();
+    const code = e.code || '';
+    let keyName = '';
+    if (code.startsWith('Key') && code.length === 4) keyName = code.slice(3).toLowerCase();
+    else if (code.startsWith('Digit') && code.length === 6) keyName = code.slice(5);
+    else if (/^F([1-9]|1[0-2])$/.test(code)) keyName = code.toLowerCase();
+    else if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Comma', 'Period', 'Slash', 'Minus', 'Equal', 'BracketLeft', 'BracketRight', 'MediaPlayPause', 'MediaTrackNext', 'MediaTrackPrevious'].includes(code)) {
+      keyName = code.toLowerCase();
+    } else if (e.key && e.key.length === 1) {
+      const k = e.key.toLowerCase();
+      if (k === ',') keyName = 'comma';
+      else if (k === '.') keyName = 'period';
+      else if (k === '/') keyName = 'slash';
+      else if (k === '-') keyName = 'minus';
+      else if (k === '=') keyName = 'equal';
+      else if (k === '[') keyName = 'bracketleft';
+      else if (k === ']') keyName = 'bracketright';
+      else if (/^[a-z0-9]$/.test(k)) keyName = k;
+    }
+    if (!keyName) return '';
+    return [...mods, keyName].join('+');
+  }
+
+  function filterGlobalHotkeys(hotkeysObj) {
+    const out = {};
+    const defs = window.NexorySettingsUI?.KEYBIND_DEFS || [];
+    const isGlobal = window.NexorySettingsUI?.isGlobalCombo;
+    for (const def of defs) {
+      const combo = hotkeysObj?.[def.id];
+      if (!combo) continue;
+      if (typeof isGlobal === 'function' ? isGlobal(combo) : /(ctrl|alt|shift|super|media)/i.test(combo)) {
+        const key = def.id === 'playPause' ? 'toggle' : def.id;
+        out[key] = combo;
+      }
+    }
+    if (hotkeysObj?.toggle && !out.toggle) {
+      if (typeof isGlobal === 'function' ? isGlobal(hotkeysObj.toggle) : true) {
+        out.toggle = hotkeysObj.toggle;
+      }
+    }
+    return out;
+  }
+
+  // ===== SHARED ACTION HELPERS =====
+  function cycleRepeat() {
+    const order = ['off', 'all', 'one'];
+    st.repeat = order[(order.indexOf(st.repeat) + 1) % order.length];
+    invalidateStandbyPreload();
+    syncModeButtons();
+    pushOverlay(true);
+    toast(st.repeat === 'one' ? 'Повтор трека' : (st.repeat === 'all' ? 'Повтор очереди' : 'Повтор выключен'));
+  }
+
+  function toggleShuffle() {
+    st.shuffle = !st.shuffle;
+    invalidateStandbyPreload();
+    syncModeButtons();
+    pushOverlay(true);
+    toast(st.shuffle ? 'Перемешивание вкл.' : 'Перемешивание выкл.');
+  }
+
+  function setVolumeLevel(v) {
+    const nv = Math.max(0, Math.min(1, Number(v) || 0));
+    AudioFX.setMasterVolume(nv);
+    if (nv > 0) st.lastVolume = nv;
+    if ($('vol-slider')) $('vol-slider').value = nv;
+    if ($('np-vol-slider')) $('np-vol-slider').value = nv;
+    if ($('dock-vol-pct')) $('dock-vol-pct').textContent = `${Math.round(nv * 100)}%`;
+    pushOverlay(false);
+  }
+
+  function toggleMute() {
+    setVolumeLevel(activeAudio().volume > 0 ? 0 : (st.lastVolume || 0.9));
+  }
+
+  function openFxModal() {
+    renderAudioFxModal();
+    openModal('modal-fx');
+  }
+
+  function seekToSeconds(sec) {
+    const a = activeAudio();
+    if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
+    recordSeekTime();
+    const clamped = Math.max(0, Math.min(a.duration, Number(sec) || 0));
+    a.currentTime = clamped;
+    st.smoothAnchorAudio = clamped;
+    st.smoothAnchorPerf = performance.now();
+    updateDockProgressUI((clamped / a.duration) * 100, clamped, a.duration);
+    window.NexoryKaraoke?.syncTick?.(clamped, 0, NexoryStore.get());
+    pushOverlay(true);
+  }
+
+  function seekRelative(deltaSec) {
+    const a = activeAudio();
+    if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
+    seekToSeconds((a.currentTime || 0) + deltaSec);
+  }
+
+  async function toggleAlwaysOnTop() {
+    const cur = await NexoryDesktop.getAlwaysOnTop().catch(() => false);
+    const next = await NexoryDesktop.setAlwaysOnTop(!cur).catch(() => !cur);
+    $('win-pin-btn')?.classList.toggle('active', Boolean(next));
+    toast(next ? 'Поверх всех окон: вкл' : 'Поверх всех окон: выкл');
+  }
+
+  function executeActionById(act) {
+    if (act === 'playPause' || act === 'toggle') togglePlayPause();
+    else if (act === 'next') nextTrack(false);
+    else if (act === 'prev') prevTrack();
+    else if (act === 'seekBackShort') seekRelative(-5);
+    else if (act === 'seekForwardShort') seekRelative(5);
+    else if (act === 'seekBack') seekRelative(-10);
+    else if (act === 'seekForward') seekRelative(10);
+    else if (act === 'volumeUp') setVolumeLevel((activeAudio().volume ?? st.lastVolume) + 0.05);
+    else if (act === 'volumeDown') setVolumeLevel((activeAudio().volume ?? st.lastVolume) - 0.05);
+    else if (act === 'toggleMute') toggleMute();
+    else if (act === 'toggleShuffle') toggleShuffle();
+    else if (act === 'cycleRepeat') cycleRepeat();
+    else if (act === 'like') toggleLike(currentTrack());
+    else if (act === 'openSearch') { closeFullPlayer(); closeSettingsOverlay(); openSearch(); }
+    else if (act === 'startWave') startMyWave(true);
+    else if (act === 'toggleLyrics') {
+      if (!st.fpOpen) openFullPlayer(true);
+      else $('btn-fp-lyrics')?.click();
+    } else if (act === 'toggleQueue') {
+      if (st.fpOpen) {
+        const panel = $('fp-queue-panel');
+        if (panel) {
+          const open = !panel.classList.contains('open');
+          panel.classList.toggle('open', open);
+          $('btn-fp-queue')?.classList.toggle('active', open);
+          if (open) renderMainPlayerQueue();
+        }
+      } else {
+        switchView(st.view === 'player' ? 'home' : 'player');
+      }
+    } else if (act === 'openSettings') {
+      if ($('settings-overlay')?.classList.contains('open')) closeSettingsOverlay();
+      else openSettingsOverlay();
+    } else if (act === 'toggleOverlay') {
+      const cfg = NexoryStore.get();
+      const curOv = cfg.overlay || { enabled: false, mode: 'disabled', position: 'bottom-right', opacity: 0.88, size: 1.0, border: 'default', follow: false };
+      const nextEnabled = !curOv.enabled;
+      const nextOv = {
+        ...curOv,
+        enabled: nextEnabled,
+        mode: nextEnabled ? (curOv.mode && curOv.mode !== 'disabled' ? curOv.mode : 'card') : 'disabled',
+      };
+      NexoryStore.patch({ overlay: nextOv });
+      syncSettingsControls();
+      NexoryDesktop.setOverlay(nextOv).catch(() => {});
+      if (nextEnabled) pushOverlay(true);
+      toast(nextEnabled ? 'Оверлей включён' : 'Оверлей выключен');
+    } else if (act === 'alwaysOnTop') {
+      toggleAlwaysOnTop();
+    } else if (act === 'openFx') {
+      openFxModal();
+    }
+  }
+
+  // ===== INITIALIZE EXTRACTED MODULES =====
+  function initModules() {
+    if (window.NexoryKaraoke?.init) {
+      window.NexoryKaraoke.init({
+        onSeekSec: (sec) => {
+          seekToSeconds(sec);
+          if (activeAudio().paused) activeAudio().play().catch(() => {});
+        },
+        onPushOverlay: (force) => pushOverlay(force),
+        onCopyLine: (text) => {
+          navigator.clipboard?.writeText(text).catch(() => {});
+          toast('Строка скопирована');
+        },
+        getFrequencyBars: (n) => AudioFX.getFrequencyBars(n),
+      });
+    }
+
+    if (window.NexoryMiniPlayer?.init) {
+      window.NexoryMiniPlayer.init({
+        onPlayPause: togglePlayPause,
+        onNext: () => nextTrack(false),
+        onPrev: prevTrack,
+        onCycleRepeat: cycleRepeat,
+        onToggleShuffle: toggleShuffle,
+        onSeekPct: (pct) => {
+          const a = activeAudio();
+          if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
+          seekToSeconds(pct * a.duration);
+        },
+        onExpand: () => $('btn-dock-mini')?.click(),
+        onSetMiniLayout: (mode) => NexoryDesktop.winAction('set-mini-layout', mode),
+      });
+      window.NexoryMiniPlayer.bindDockTooltip($('player-dock'), $('dock-progress-hit'), () => activeAudio()?.duration || 0);
+    }
+
+    if (window.NexoryLibraryUI?.init) {
+      window.NexoryLibraryUI.init({
+        onPlayQueue: (tracks, idx, isWave, ctx, shuffleFlag) => {
+          if (typeof shuffleFlag === 'boolean') {
+            st.shuffle = shuffleFlag;
+            syncModeButtons();
+          }
+          const cfg = NexoryStore.get();
+          const finalTracks = (!isWave && cfg.queueFollowing === false && tracks[idx])
+            ? [tracks[idx]]
+            : tracks;
+          const finalIdx = (!isWave && cfg.queueFollowing === false) ? 0 : idx;
+          playQueue(finalTracks, finalIdx, Boolean(isWave), ctx);
+        },
+        onToggleLike: toggleLike,
+        onCacheTrack: (track) => cacheTrackOffline(track, false),
+        onUncacheTrack: async (track) => {
+          const k = track._cachedKey || trackKey(track);
+          await NexoryDesktop.deleteCachedTrack(k).catch(() => {});
+          await NexoryStore.refreshLocalData();
+          toast('Удалено из кеша');
+          renderLibrary();
+        },
+        onPatchConfig: (part) => {
+          const prevDislikes = NexoryStore.get().dislikes || [];
+          const updated = NexoryStore.patch(part);
+          if ('dislikes' in part) {
+            handleDislikeMutations(prevDislikes, updated.dislikes || []);
+          }
+          if ('likes' in part) syncLikeButtons();
+          return updated;
+        },
+        onOpenArtist: (name, tracks) => {
+          const list = Array.isArray(tracks) && tracks.length
+            ? tracks
+            : allKnownTracks().filter((t) => (t.artist || '').toLowerCase().includes(String(name || '').toLowerCase()));
+          st.detail = { type: 'artist', title: name, cover: list.find((t) => t.cover)?.cover || null, tracks: list };
+          switchView('library');
+        },
+        onOpenAlbum: (title, tracks) => {
+          const list = Array.isArray(tracks) && tracks.length
+            ? tracks
+            : allKnownTracks().filter((t) => (t.album || '').trim() === String(title || '').trim());
+          st.detail = { type: 'album', title, cover: list.find((t) => t.cover)?.cover || null, tracks: list };
+          switchView('library');
+        },
+        onWaveByTrack: (track) => startWaveByTrack(track),
+        onToast: toast,
+        onOpenContextMenu: (e, track, ctx) => openTrackContextMenu(e, track, ctx),
+        onCreatePlaylist: () => openCreatePlaylistModal(),
+        onRenamePlaylist: (_id, detailObj) => openRenamePlaylistModal(detailObj),
+        onDeletePlaylist: (id) => {
+          NexoryStore.patch({ playlists: (NexoryStore.get().playlists || []).filter((p) => p.id !== id) });
+          if (st.detail?.type === 'playlist' && st.detail.id === id) st.detail = null;
+          renderLibrary();
+          toast('Плейлист удалён');
+        },
+        onImportTracks: ({ name, tracks, cover }) => {
+          const saved = {
+            id: `pl_${Date.now()}`,
+            name: name || 'Импортированный плейлист',
+            cover: cover || tracks.find((t) => t.cover)?.cover || null,
+            tracks: (tracks || []).map((t) => ({ ...t, addedAt: t.addedAt || Date.now() })),
+          };
+          NexoryStore.patch({ playlists: [saved, ...(NexoryStore.get().playlists || [])] });
+          st.detail = { type: 'playlist', id: saved.id, title: saved.name, cover: saved.cover, tracks: saved.tracks };
+          switchView('library');
+          toast(`Импортировано «${saved.name}» (${saved.tracks.length} тр.)`);
+        },
+        onAddToPlaylist: (trackOrList) => openAddToPlaylistModal(trackOrList),
+        onRemoveFromPlaylist: (playlistId, _track, idx) => {
+          const cfg = NexoryStore.get();
+          const pls = (cfg.playlists || []).map((p) => (
+            p.id === playlistId ? { ...p, tracks: (p.tracks || []).filter((_, j) => j !== idx) } : p
+          ));
+          NexoryStore.patch({ playlists: pls });
+          if (st.detail?.type === 'playlist' && st.detail.id === playlistId) {
+            const updatedPl = pls.find((p) => p.id === playlistId);
+            if (updatedPl) st.detail.tracks = updatedPl.tracks || [];
+          }
+          renderLibrary();
+        },
+        onRemoveFromQueue: (queueIdx) => {
+          if (!Number.isInteger(queueIdx) || queueIdx < 0 || queueIdx >= st.queue.length) return;
+          st.queue.splice(queueIdx, 1);
+          if (queueIdx < st.queueIdx) st.queueIdx--;
+          else if (queueIdx === st.queueIdx && st.queueIdx >= st.queue.length) st.queueIdx = st.queue.length - 1;
+          invalidateStandbyPreload();
+          renderMainPlayerQueue();
+        },
+        onPlayNext: (track) => {
+          if (!track) return;
+          st.queue.splice(st.queueIdx + 1, 0, { ...track });
+          invalidateStandbyPreload();
+          toast('Поставлено следующим в очередь');
+          if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
+          else updateNextTrackPreview();
+        },
+        onAddToQueue: (track) => {
+          if (!track) return;
+          st.queue.push({ ...track });
+          invalidateStandbyPreload();
+          toast('Добавлено в очередь');
+          if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
+          else updateNextTrackPreview();
+        },
+        onSaveTrackSettings: (track) => {
+          const k = trackKey(track);
+          if (!k) return;
+          const cfg = NexoryStore.get();
+          const fx = AudioFX.getState();
+          const trackSettings = {
+            ...(cfg.trackSettings || {}),
+            [k]: {
+              speedMode: fx.speedMode || 'default',
+              customSpeed: fx.customSpeed || 1,
+              eqPreset: fx.eqPreset || 'flat',
+              gains: [...(fx.gains || [0, 0, 0, 0, 0, 0])],
+              preampGain: Number(fx.preampDb || 0),
+              spaceMode: fx.spaceMode || 'normal',
+              spaceIntensity: Number(fx.spaceIntensity ?? 85),
+              spaceSpeed: Number(fx.spaceSpeed ?? 0.2),
+              reverbMode: fx.reverbMode || 'off',
+              reverb: Number(fx.reverb ?? 0),
+              lyricsOffsetMs: Number(cfg.lyricsOffsetMs || 0),
+            },
+          };
+          NexoryStore.patch({ trackSettings });
+          syncSettingsControls();
+          toast('Настройки звука запомнены для этого трека');
+        },
+        onOpenDetail: (detail) => {
+          st.detail = detail;
+          switchView('library');
+        },
+      });
+    }
+
+    if (window.NexorySettingsUI?.init) {
+      window.NexorySettingsUI.init({
+        onPatchConfig: (part) => {
+          const updated = NexoryStore.patch(part);
+          if ('overlay' in part) {
+            pushOverlay(true);
+            setTimeout(() => pushOverlay(true), 180);
+          }
+          if ('ducking' in part) AudioFX.setDucking(Boolean(updated.ducking));
+          return updated;
+        },
+        onApplyAppearance: () => applyAppearance(),
+        onSetGlobalHotkeys: (bindings) => {
+          NexoryDesktop.setGlobalHotkeys(bindings).catch(() => {});
+        },
+        onToast: toast,
+        onAudioFxChanged: () => updateFxSummary(),
+        onClearSearchHistory: () => {
+          NexoryStore.patch({ searchHistory: [] });
+        },
+        onResetTrackSettings: () => {
+          st.baselineFx = null;
+          st.baselineLyricsOffsetMs = null;
+          NexoryStore.patch({ trackSettings: {} });
+          syncSettingsControls();
+        },
+      });
+    }
+  }
+
+  // ===== PLAYLIST MODAL HELPERS =====
+  function setPlModalTab(tab) {
+    st.plModalTab = tab;
+    qsa('#pl-modal-tabs .modal-tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.plmtab === tab));
+    $('pl-modal-pane-create')?.classList.toggle('hidden', tab !== 'create');
+    $('pl-modal-pane-import')?.classList.toggle('hidden', tab !== 'import');
+    setTimeout(() => (tab === 'import' ? $('pl-modal-import-url') : $('inp-pl-modal-name'))?.focus(), 40);
+  }
+
+  function setPlCoverPreview(url) {
+    st.plModalCoverPath = url || '';
+    const img = $('pl-modal-cover-preview');
+    const ico = $('pl-modal-cover-ico');
+    if (url) {
+      img.src = url;
+      img.classList.remove('hidden');
+      ico.classList.add('hidden');
+    } else {
+      img.src = '';
+      img.classList.add('hidden');
+      ico.classList.remove('hidden');
+    }
+  }
+
+  function openCreatePlaylistModal() {
+    st.plModalMode = 'create';
+    st.plRenameId = null;
+    $('modal-pl-name-title').textContent = 'Новый плейлист';
+    $('pl-modal-tabs').classList.remove('hidden');
+    $('inp-pl-modal-name').value = '';
+    $('pl-modal-import-url').value = '';
+    $('pl-modal-url-hint').classList.add('hidden');
+    $('pl-modal-create-status').textContent = '';
+    $('pl-modal-import-status').textContent = '';
+    $('btn-pl-modal-ok').textContent = 'Создать';
+    setPlCoverPreview('');
+    setPlModalTab('create');
+    openModal('modal-pl-name');
+  }
+
+  function openRenamePlaylistModal(detailObj) {
+    if (!detailObj) return;
+    st.plModalMode = 'rename';
+    st.plRenameId = detailObj?.id || null;
+    $('modal-pl-name-title').textContent = 'Редактировать плейлист';
+    $('pl-modal-tabs').classList.add('hidden');
+    $('pl-modal-pane-create').classList.remove('hidden');
+    $('pl-modal-pane-import').classList.add('hidden');
+    $('pl-modal-url-hint').classList.add('hidden');
+    $('pl-modal-create-status').textContent = '';
+    $('btn-pl-modal-ok').textContent = 'Сохранить';
+    $('inp-pl-modal-name').value = detailObj?.title || detailObj?.name || '';
+    setPlCoverPreview(detailObj.cover || '');
+    openModal('modal-pl-name');
+    setTimeout(() => $('inp-pl-modal-name')?.focus(), 40);
+  }
+
+  // ===== HEADPHONE UNPLUG AUTO-PAUSE =====
+  function setupDeviceUnplugListener() {
+    if (!navigator.mediaDevices?.addEventListener) return;
+    navigator.mediaDevices.enumerateDevices().then((devs) => {
+      st.knownOutputDevices = devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ deviceId: d.deviceId, label: d.label }));
+    }).catch(() => {});
+
+    navigator.mediaDevices.addEventListener('devicechange', async () => {
+      if (NexoryStore.get().unplugPause === false) return;
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const outputs = devs.filter((d) => d.kind === 'audiooutput').map((d) => ({ deviceId: d.deviceId, label: d.label }));
+        const prev = st.knownOutputDevices || [];
+        st.knownOutputDevices = outputs;
+
+        const curSink = AudioFX.getState().outputDeviceId || 'default';
+        const selectedRemoved = curSink !== 'default' && !outputs.some((d) => d.deviceId === curSink);
+        const deviceRemoved = prev.length > 0 && outputs.length < prev.length;
+
+        if ((selectedRemoved || deviceRemoved) && !activeAudio().paused) {
+          activeAudio().pause();
+          toast('Аудиоустройство отключено — воспроизведение приостановлено');
+        }
+        if ($('settings-overlay')?.classList.contains('open') && st.activeSettingsPane === 'audio') {
+          refreshAudioDevicesUI();
+        }
+      } catch {}
     });
   }
 
@@ -1657,37 +2593,58 @@
     bindDeckEvents(deckA);
     bindDeckEvents(deckB);
 
-    // Window focus & resize tracking (resource saver + fullscreen scale)
-    window.addEventListener('focus', () => { st.winFocused = true; });
-    window.addEventListener('blur', () => { st.winFocused = false; });
+    // Window focus & resize tracking (resource saver + scale + ducking)
+    window.addEventListener('focus', () => {
+      st.winFocused = true;
+      AudioFX.setDucking(undefined, false);
+    });
+    window.addEventListener('blur', () => {
+      st.winFocused = false;
+      if (AudioFX.getState().ducking) AudioFX.setDucking(undefined, true);
+    });
+    window.addEventListener('beforeunload', () => saveLastSession(true));
+
+    if (!st.sysThemeBound && window.matchMedia) {
+      st.sysThemeBound = true;
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      mq.addEventListener?.('change', () => {
+        if (NexoryStore.get().themeMode === 'system') applyAppearance();
+      });
+    }
+
     let resizeScaleTimer = null;
     window.addEventListener('resize', () => {
       clearTimeout(resizeScaleTimer);
-      resizeScaleTimer = setTimeout(() => {
-        const cfg = NexoryStore.get();
-        const isMax = window.innerWidth >= (window.screen.availWidth - 20) && window.innerHeight >= (window.screen.availHeight - 48);
-        const fsScale = cfg.scaleFullscreen && cfg.scaleFullscreen !== 'auto' ? Number(cfg.scaleFullscreen) : null;
-        const scalePct = (isMax && fsScale) ? fsScale : (Number(cfg.scaleWindowed) || 100);
-        document.body.style.zoom = scalePct === 100 ? '' : `${scalePct}%`;
-      }, 120);
+      resizeScaleTimer = setTimeout(() => applyZoomScale(), 120);
     });
 
-    // Close context menu & lyrics popover on outside click
+    // Close context menu, lyrics popover & volume popover on outside click
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#ctx-menu')) $('ctx-menu').classList.remove('open');
       if (!e.target.closest('#lyrics-ctx-popover') && $('lyrics-ctx-popover')?.classList.contains('open')) {
         $('lyrics-ctx-popover').classList.remove('open');
       }
+      if (!e.target.closest('#dock-vol-popover') && !e.target.closest('#btn-mute')) {
+        $('dock-vol-popover')?.classList.remove('open');
+      }
     });
 
-    // Window controls & drag
+    // Window controls & drag (including mini-window drag exclusion!)
     $('btn-win-min').onclick = () => NexoryDesktop.winAction('minimize');
     $('btn-win-max').onclick = () => NexoryDesktop.winAction('maximize');
     $('btn-win-close').onclick = () => NexoryDesktop.winAction('close');
+    $('win-pin-btn')?.addEventListener('click', toggleAlwaysOnTop);
+    NexoryDesktop.onAlwaysOnTop?.((enabled) => {
+      $('win-pin-btn')?.classList.toggle('active', Boolean(enabled));
+    });
+    NexoryDesktop.getAlwaysOnTop?.().then((enabled) => {
+      $('win-pin-btn')?.classList.toggle('active', Boolean(enabled));
+    }).catch(() => {});
+
     for (const dragEl of [$('win-drag-strip'), document.querySelector('.fp-top-bar'), $('mini-window')]) {
       if (!dragEl) continue;
       dragEl.addEventListener('mousedown', (e) => {
-        if (e.button !== 0 || e.target.closest('button, input, a, .mini-ctrls')) return;
+        if (e.button !== 0 || e.target.closest('button, input, a, .mini-ctrls, .mini-seek, canvas, [data-no-drag]')) return;
         NexoryDesktop.winAction('start-drag');
       });
     }
@@ -1697,11 +2654,19 @@
       closeSettingsOverlay();
       const mini = await NexoryDesktop.winAction('toggle-mini');
       document.body.classList.toggle('mini-mode', Boolean(mini));
+      applyZoomScale();
+      if (mini && window.NexoryMiniPlayer) {
+        window.NexoryMiniPlayer.updateLayout();
+        window.NexoryMiniPlayer.syncTrack(currentTrack());
+        window.NexoryMiniPlayer.syncPlayState(!activeAudio().paused && Boolean(currentTrack()));
+        window.NexoryMiniPlayer.syncModes(st.repeat, st.shuffle);
+        const a = activeAudio();
+        window.NexoryMiniPlayer.updateProgress(a?.currentTime || 0, a?.duration || 0);
+      }
     };
     $('btn-dock-mini').onclick = toggleMini;
     $('np-btn-mini').onclick = toggleMini;
     $('btn-set-toggle-mini').onclick = toggleMini;
-    $('mini-expand').onclick = toggleMini;
 
     // Navigation Rail
     qsa('.rail-btn[data-view]').forEach((b) => {
@@ -1716,13 +2681,18 @@
     $('hero-wave-box').onclick = () => startMyWave(false);
     $('btn-wave-tune').onclick = () => { renderMoodModal(); openModal('modal-wave'); };
     $('hero-mood-sub').onclick = () => { renderMoodModal(); openModal('modal-wave'); };
-    $('btn-open-recent').onclick = () => { st.detail = { type: 'favorites', title: 'Любимые', tracks: NexoryStore.get().likes || [] }; switchView('library'); };
+    $('btn-open-recent').onclick = () => {
+      st.detail = { type: 'recent', title: 'Недавнее', tracks: NexoryStore.get().recent || [] };
+      switchView('library');
+    };
 
     $('home-recent-grid').onclick = (e) => {
       const item = e.target.closest('[data-recent-idx]');
       if (!item) return;
       const list = (NexoryStore.get().recent || []).slice(0, 20);
-      playQueue(list, Number(item.dataset.recentIdx), false, 'Недавнее');
+      const idx = Number(item.dataset.recentIdx);
+      const qList = NexoryStore.get().queueFollowing === false && list[idx] ? [list[idx]] : list;
+      playQueue(qList, NexoryStore.get().queueFollowing === false ? 0 : idx, false, 'Недавнее');
     };
     $('home-recent-grid').addEventListener('contextmenu', (e) => {
       const item = e.target.closest('[data-recent-idx]');
@@ -1731,18 +2701,48 @@
       openTrackContextMenu(e, list[Number(item.dataset.recentIdx)]);
     });
 
-    for (const row of [$('home-releases-row'), $('home-similar-row')]) {
+    for (const row of [$('home-releases-row'), $('home-similar-row'), $('home-ym-releases-row'), $('home-charts-row')].filter(Boolean)) {
       row.addEventListener('wheel', (e) => {
         if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); row.scrollLeft += e.deltaY * 1.1; }
       }, { passive: false });
-      row.onclick = (e) => {
+      row.onclick = async (e) => {
         const card = e.target.closest('.cover-card');
         if (!card) return;
+        const list = getHomeCardTrackList(card.dataset.cardGroup);
+        const idx = Number(card.dataset.cardIdx);
+        const item = list[idx];
+        if (!item) return;
+
+        if (e.target.closest('[data-card-menu]')) {
+          openTrackContextMenu(e, item);
+          return;
+        }
+
+        if (item.kind === 'album' && item.albumId && item.source === 'yandex') {
+          try {
+            toast('Загружаем альбом...');
+            const res = await NexoryApi.yandex.getAlbumTracks(item.albumId);
+            if (res.tracks?.length) {
+              playQueue(res.tracks, 0, false, res.title);
+              return;
+            }
+          } catch {}
+        }
+
         const cfg = NexoryStore.get();
-        const pool = st.waveTracks.length ? st.waveTracks : (cfg.localTracks.length ? cfg.localTracks : (cfg.likes.length ? cfg.likes : cfg.recent));
-        const list = card.dataset.cardGroup === 'rel' ? pool.slice(0, 14) : (pool.length > 10 ? pool.slice(8, 22) : (cfg.likes || []).slice(0, 14));
-        playQueue(list, Number(card.dataset.cardIdx), card.dataset.cardGroup === 'rel' && st.waveTracks.length > 0, 'Для вас');
+        const isWaveRel = card.dataset.cardGroup === 'rel' && st.waveTracks.length > 0;
+        const qList = cfg.queueFollowing === false ? [item] : list;
+        const qIdx = cfg.queueFollowing === false ? 0 : idx;
+        const ctxLabel = card.dataset.cardGroup === 'chart' ? 'Чарты' : (card.dataset.cardGroup === 'ymrel' ? 'Релизы' : 'Для вас');
+        playQueue(qList, qIdx, isWaveRel, ctxLabel);
       };
+      row.addEventListener('contextmenu', (e) => {
+        const card = e.target.closest('.cover-card');
+        if (!card) return;
+        const list = getHomeCardTrackList(card.dataset.cardGroup);
+        const item = list[Number(card.dataset.cardIdx)];
+        if (item) openTrackContextMenu(e, item);
+      });
     }
 
     // Wave Mood + Language + Diversity Modal
@@ -1801,6 +2801,20 @@
     $('top-search-sources').onclick = handleSourceSwitch;
     $('win-search-sources').onclick = handleSourceSwitch;
 
+    const handleTypeSwitch = (e) => {
+      const b = e.target.closest('[data-stype]');
+      if (!b) return;
+      st.searchType = b.dataset.stype || 'all';
+      syncSearchTypeButtons();
+      const target = NexoryStore.get().searchMode === 'window' && st.view === 'search'
+        ? $('win-search-results')
+        : $('top-search-results');
+      const q = (st.view === 'search' ? $('win-search-input') : $('top-search-input')).value.trim();
+      renderSearchResultsInto(target, q);
+    };
+    $('top-search-types')?.addEventListener('click', handleTypeSwitch);
+    $('win-search-types')?.addEventListener('click', handleTypeSwitch);
+
     const handleSearchResultClick = async (e) => {
       if (e.target.closest('#btn-clear-sh')) {
         NexoryStore.patch({ searchHistory: [] });
@@ -1813,112 +2827,66 @@
       const alb = e.target.closest('[data-salbum]');
       if (alb) {
         const a = st.searchData.albums[Number(alb.dataset.salbum)];
-        if (a && a.source === 'yandex') {
+        if (a) {
           closeTopSearch();
-          toast('Загружаем альбом...');
-          try {
-            const res = await NexoryApi.yandex.getAlbumTracks(a.id);
-            st.detail = { type: 'album', title: res.title, cover: res.cover, tracks: res.tracks };
+          if (a.source === 'yandex') {
+            toast('Загружаем альбом...');
+            try {
+              const res = await NexoryApi.yandex.getAlbumTracks(a.id);
+              st.detail = { type: 'album', title: res.title, cover: res.cover, tracks: res.tracks };
+              switchView('library');
+            } catch (err) { toast(err.message); }
+          } else if (a.tracks) {
+            st.detail = { type: 'album', title: a.title, cover: a.cover, tracks: a.tracks };
             switchView('library');
-          } catch (err) { toast(err.message); }
+          }
         }
         return;
       }
       const art = e.target.closest('[data-sartist]');
       if (art) {
         const a = st.searchData.artists[Number(art.dataset.sartist)];
-        if (a && a.source === 'yandex') {
+        if (a) {
           closeTopSearch();
-          toast('Загружаем треки исполнителя...');
-          try {
-            const tracks = await NexoryApi.yandex.getArtistTracks(a.id);
-            st.detail = { type: 'artist', title: a.name, cover: a.cover, tracks };
+          if (a.source === 'yandex') {
+            toast('Загружаем треки исполнителя...');
+            try {
+              const tracks = await NexoryApi.yandex.getArtistTracks(a.id);
+              st.detail = { type: 'artist', title: a.name, cover: a.cover, tracks };
+              switchView('library');
+            } catch (err) { toast(err.message); }
+          } else if (a.tracks) {
+            st.detail = { type: 'artist', title: a.name, cover: a.cover, tracks: a.tracks };
             switchView('library');
-          } catch (err) { toast(err.message); }
+          }
         }
         return;
       }
-      handleTrackRowClick(e);
-    };
-    $('top-search-results').onclick = handleSearchResultClick;
-    $('win-search-results').onclick = handleSearchResultClick;
-
-    // Main Player & Draggable Queue
-    $('np-cover-box').onclick = (e) => { if (!e.target.closest('button')) openFullPlayer(false); };
-    $('np-btn-menu').onclick = (e) => openTrackContextMenu(e, currentTrack());
-    $('btn-queue-clear').onclick = () => {
-      st.queue = []; st.queueIdx = -1;
-      activeAudio().pause();
-      renderMainPlayerQueue();
-      syncPlayIcons();
-      toast('Очередь очищена');
-    };
-    $('np-queue-list').onclick = (e) => {
-      const act = e.target.closest('[data-qact]');
-      const row = e.target.closest('[data-q-idx]');
-      if (!row && !act) return;
-      const idx = Number((act || row).dataset.qIdx);
-      if (act) {
-        e.stopPropagation();
-        const a = act.dataset.qact;
-        if (a === 'like') toggleLike(st.queue[idx]);
-        else if (a === 'menu') openTrackContextMenu(e, st.queue[idx]);
-        else if (a === 'del') {
-          st.queue.splice(idx, 1);
-          if (idx < st.queueIdx) st.queueIdx--;
-          else if (idx === st.queueIdx && st.queueIdx >= st.queue.length) st.queueIdx = st.queue.length - 1;
-          renderMainPlayerQueue();
+      const plBtn = e.target.closest('[data-splaylist]');
+      if (plBtn) {
+        const p = st.searchData.playlists[Number(plBtn.dataset.splaylist)];
+        if (p) {
+          closeTopSearch();
+          if (p.source === 'yandex' && NexoryApi.yandex.getPlaylistTracks) {
+            toast('Загружаем плейлист...');
+            try {
+              const res = await NexoryApi.yandex.getPlaylistTracks(p.ownerUid, p.kind);
+              st.detail = { type: 'playlist_preview', title: res.title || p.title, cover: res.cover || p.cover, tracks: res.tracks || [] };
+              switchView('library');
+            } catch (err) { toast(err.message); }
+          } else {
+            st.detail = { type: 'playlist', id: p.id, title: p.title, cover: p.cover, tracks: p.tracks || [] };
+            switchView('library');
+          }
         }
         return;
       }
-      st.queueIdx = idx;
-      loadCurrentTrack(true);
-      renderMainPlayerQueue();
-    };
-    // Queue Drag & Drop reordering!
-    $('np-queue-list').addEventListener('dragstart', (e) => {
-      const row = e.target.closest('[data-q-idx]');
-      if (!row) return;
-      st.dragQueueIdx = Number(row.dataset.qIdx);
-      row.classList.add('dragging');
-    });
-    $('np-queue-list').addEventListener('dragover', (e) => {
-      e.preventDefault();
-      qsa('#np-queue-list .track-row').forEach((r) => r.classList.remove('drag-over'));
-      e.target.closest('[data-q-idx]')?.classList.add('drag-over');
-    });
-    $('np-queue-list').addEventListener('drop', (e) => {
-      e.preventDefault();
-      const target = e.target.closest('[data-q-idx]');
-      qsa('#np-queue-list .track-row').forEach((r) => r.classList.remove('drag-over', 'dragging'));
-      if (!target || st.dragQueueIdx < 0) return;
-      const to = Number(target.dataset.qIdx);
-      const from = st.dragQueueIdx;
-      st.dragQueueIdx = -1;
-      if (from === to) return;
-      const curK = trackKey(currentTrack());
-      const [moved] = st.queue.splice(from, 1);
-      st.queue.splice(to, 0, moved);
-      if (curK) {
-        const ni = st.queue.findIndex((x) => trackKey(x) === curK);
-        if (ni >= 0) st.queueIdx = ni;
-      }
-      renderMainPlayerQueue();
-    });
 
-    // Shared track row click / contextmenu
-    function getListByType(type) {
-      if (type === 'search') return st.searchData.tracks || [];
-      if (type === 'detail') return st.detail?.tracks || [];
-      return [];
-    }
-    function handleTrackRowClick(e) {
       const actBtn = e.target.closest('[data-act]');
       const row = e.target.closest('.track-row');
       if (!row && !actBtn) return;
-      const type = (actBtn || row).dataset.listType || row?.dataset.listType;
       const idx = Number((actBtn || row).dataset.idx);
-      const list = getListByType(type);
+      const list = st.searchData.tracks || [];
       const track = list[idx];
       if (!track) return;
 
@@ -1928,35 +2896,109 @@
         if (a === 'add') openAddToPlaylistModal(track);
         else if (a === 'like') toggleLike(track);
         else if (a === 'menu') openTrackContextMenu(e, track);
-        else if (a === 'remove' && st.detail) {
-          if (st.detail.type === 'playlist') {
-            const pls = (NexoryStore.get().playlists || []).map((p) => (
-              p.id === st.detail.id ? { ...p, tracks: p.tracks.filter((_, j) => j !== idx) } : p
-            ));
-            NexoryStore.patch({ playlists: pls });
-            renderLibraryDetail();
-          } else if (st.detail.type === 'offline') {
-            (async () => {
-              if (track.source === 'local') await NexoryDesktop.removeLocalTrack(track.id);
-              else if (track._cachedKey) await NexoryDesktop.deleteCachedTrack(track._cachedKey);
-              await NexoryStore.refreshLocalData();
-              renderLibraryDetail();
-              toast('Удалено из Скачанных');
-            })();
-          }
-        }
         return;
       }
-      if (type === 'search') closeTopSearch();
-      playQueue(list, idx, false, type === 'detail' ? st.detail?.title : 'Поиск');
-    }
-    $('detail-tracks').onclick = handleTrackRowClick;
-    $('detail-tracks').addEventListener('contextmenu', (e) => {
+      closeTopSearch();
+      const cfg = NexoryStore.get();
+      const qList = cfg.queueFollowing === false ? [track] : list;
+      const qIdx = cfg.queueFollowing === false ? 0 : idx;
+      playQueue(qList, qIdx, false, 'Поиск');
+    };
+    const handleSearchContextMenu = (e) => {
       const row = e.target.closest('.track-row');
-      if (row) openTrackContextMenu(e, getListByType('detail')[Number(row.dataset.idx)]);
-    });
+      if (!row) return;
+      const t = (st.searchData.tracks || [])[Number(row.dataset.idx)];
+      if (t) openTrackContextMenu(e, t);
+    };
+    $('top-search-results').onclick = handleSearchResultClick;
+    $('top-search-results').addEventListener('contextmenu', handleSearchContextMenu);
+    $('win-search-results').onclick = handleSearchResultClick;
+    $('win-search-results').addEventListener('contextmenu', handleSearchContextMenu);
 
-    // Library tabs, filter, sort, cards, detail actions
+    // Main Player, Next Preview & Draggable Queue + Full-Player Queue Panel
+    $('np-cover-box').onclick = (e) => { if (!e.target.closest('button')) openFullPlayer(false); };
+    $('np-btn-menu').onclick = (e) => openTrackContextMenu(e, currentTrack());
+    $('np-btn-dislike')?.addEventListener('click', () => window.NexoryLibraryUI?.toggleDislike?.(currentTrack()));
+    $('fp-btn-dislike')?.addEventListener('click', () => window.NexoryLibraryUI?.toggleDislike?.(currentTrack()));
+    $('np-next-preview')?.addEventListener('click', () => nextTrack(false));
+    $('fp-next-preview')?.addEventListener('click', () => nextTrack(false));
+
+    $('btn-queue-clear').onclick = () => {
+      st.queue = []; st.queueIdx = -1;
+      invalidateStandbyPreload();
+      activeAudio().pause();
+      renderMainPlayerQueue();
+      syncPlayIcons();
+      toast('Очередь очищена');
+    };
+
+    const wireQueueListEvents = (listEl) => {
+      if (!listEl) return;
+      listEl.onclick = (e) => {
+        const act = e.target.closest('[data-qact]');
+        const row = e.target.closest('[data-q-idx]');
+        if (!row && !act) return;
+        const idx = Number((act || row).dataset.qIdx);
+        if (act) {
+          e.stopPropagation();
+          const a = act.dataset.qact;
+          if (a === 'like') toggleLike(st.queue[idx]);
+          else if (a === 'menu') openTrackContextMenu(e, st.queue[idx], { type: 'queue', queueIdx: idx });
+          else if (a === 'del') {
+            st.queue.splice(idx, 1);
+            if (idx < st.queueIdx) st.queueIdx--;
+            else if (idx === st.queueIdx && st.queueIdx >= st.queue.length) st.queueIdx = st.queue.length - 1;
+            invalidateStandbyPreload();
+            renderMainPlayerQueue();
+          }
+          return;
+        }
+        invalidateStandbyPreload();
+        st.queueIdx = idx;
+        loadCurrentTrack(true);
+        renderMainPlayerQueue();
+      };
+      listEl.addEventListener('contextmenu', (e) => {
+        const row = e.target.closest('[data-q-idx]');
+        if (!row) return;
+        const idx = Number(row.dataset.qIdx);
+        openTrackContextMenu(e, st.queue[idx], { type: 'queue', queueIdx: idx });
+      });
+      listEl.addEventListener('dragstart', (e) => {
+        const row = e.target.closest('[data-q-idx]');
+        if (!row) return;
+        st.dragQueueIdx = Number(row.dataset.qIdx);
+        row.classList.add('dragging');
+      });
+      listEl.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        qsa('.track-row', listEl).forEach((r) => r.classList.remove('drag-over'));
+        e.target.closest('[data-q-idx]')?.classList.add('drag-over');
+      });
+      listEl.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const target = e.target.closest('[data-q-idx]');
+        qsa('.track-row', listEl).forEach((r) => r.classList.remove('drag-over', 'dragging'));
+        if (!target || st.dragQueueIdx < 0) return;
+        const to = Number(target.dataset.qIdx);
+        const from = st.dragQueueIdx;
+        st.dragQueueIdx = -1;
+        if (from === to) return;
+        const curK = trackKey(currentTrack());
+        const [moved] = st.queue.splice(from, 1);
+        st.queue.splice(to, 0, moved);
+        if (curK) {
+          const ni = st.queue.findIndex((x) => trackKey(x) === curK);
+          if (ni >= 0) st.queueIdx = ni;
+        }
+        invalidateStandbyPreload();
+        renderMainPlayerQueue();
+      });
+    };
+    wireQueueListEvents($('np-queue-list'));
+    wireQueueListEvents($('fp-queue-list'));
+
+    // Library tabs, filter, sort, detail back
     $('lib-inline-tabs').onclick = (e) => {
       const b = e.target.closest('[data-ltab]');
       if (!b) return;
@@ -1980,34 +3022,19 @@
       toast(`Сортировка: ${st.libSort === 'alpha' ? 'А–Я' : (st.libSort === 'count' ? 'По трекам' : 'Новые')}`);
       renderLibrary();
     };
+    $('btn-lib-add-local').onclick = () => {
+      st.detail = { type: 'offline', title: 'Локальные / Офлайн', tracks: openOfflineTracksList() };
+      renderLibrary();
+    };
+    $('btn-detail-back').onclick = () => { st.detail = null; renderLibrary(); };
+    $('btn-pick-files').onclick = () => importLocalFiles('files');
+    $('btn-pick-folder').onclick = () => importLocalFiles('folder');
+
+    // Playlist Create/Rename modal
     const isPlaylistUrl = (val) => {
       const s = String(val || '').trim();
       return /^https?:\/\//i.test(s) || /(?:music\.yandex\.|vk\.com\/(?:music\/playlist|audio_playlist)|music\.vk\.com\/playlist)/i.test(s);
     };
-
-    const setPlModalTab = (tab) => {
-      st.plModalTab = tab;
-      qsa('#pl-modal-tabs .modal-tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.plmtab === tab));
-      $('pl-modal-pane-create').classList.toggle('hidden', tab !== 'create');
-      $('pl-modal-pane-import').classList.toggle('hidden', tab !== 'import');
-      setTimeout(() => (tab === 'import' ? $('pl-modal-import-url') : $('inp-pl-modal-name'))?.focus(), 40);
-    };
-
-    const setPlCoverPreview = (url) => {
-      st.plModalCoverPath = url || '';
-      const img = $('pl-modal-cover-preview');
-      const ico = $('pl-modal-cover-ico');
-      if (url) {
-        img.src = url;
-        img.classList.remove('hidden');
-        ico.classList.add('hidden');
-      } else {
-        img.src = '';
-        img.classList.add('hidden');
-        ico.classList.remove('hidden');
-      }
-    };
-
     const runPlaylistImport = async (rawUrl, statusEl, btnEl, modalId) => {
       const url = String(rawUrl || '').trim();
       if (!url) return;
@@ -2024,7 +3051,7 @@
         };
         NexoryStore.patch({ playlists: [saved, ...(NexoryStore.get().playlists || [])] });
         if (statusEl) statusEl.textContent = '';
-        $('import-url-input').value = '';
+        if ($('import-url-input')) $('import-url-input').value = '';
         $('pl-modal-import-url').value = '';
         $('inp-pl-modal-name').value = '';
         $('pl-modal-url-hint').classList.add('hidden');
@@ -2037,21 +3064,6 @@
       } finally {
         if (btnEl) btnEl.disabled = false;
       }
-    };
-
-    $('btn-lib-add-pl').onclick = () => {
-      st.plModalMode = 'create';
-      $('modal-pl-name-title').textContent = 'Новый плейлист';
-      $('pl-modal-tabs').classList.remove('hidden');
-      $('inp-pl-modal-name').value = '';
-      $('pl-modal-import-url').value = '';
-      $('pl-modal-url-hint').classList.add('hidden');
-      $('pl-modal-create-status').textContent = '';
-      $('pl-modal-import-status').textContent = '';
-      $('btn-pl-modal-ok').textContent = 'Создать';
-      setPlCoverPreview('');
-      setPlModalTab('create');
-      openModal('modal-pl-name');
     };
     $('pl-modal-tabs').onclick = (e) => {
       const b = e.target.closest('[data-plmtab]');
@@ -2076,101 +3088,6 @@
       if (e.key === 'Enter') $('btn-pl-modal-import').click();
     });
     $('btn-pl-modal-import').onclick = () => runPlaylistImport($('pl-modal-import-url').value, $('pl-modal-import-status'), $('btn-pl-modal-import'), 'modal-pl-name');
-
-    $('btn-lib-add-local').onclick = () => {
-      st.detail = { type: 'offline', title: 'Скачанные', tracks: openOfflineTracksList() };
-      renderLibraryDetail();
-    };
-    $('btn-lib-import-modal').onclick = () => {
-      $('import-status').textContent = '';
-      openModal('modal-import');
-      setTimeout(() => $('import-url-input')?.focus(), 40);
-    };
-
-    $('lib-grid').onclick = (e) => {
-      const builtin = e.target.closest('[data-open-builtin]');
-      if (builtin) {
-        if (builtin.dataset.openBuiltin === 'favorites') {
-          st.detail = { type: 'favorites', title: 'Любимые', tracks: NexoryStore.get().likes || [] };
-        } else {
-          st.detail = { type: 'offline', title: 'Скачанные', tracks: openOfflineTracksList() };
-        }
-        renderLibraryDetail();
-        return;
-      }
-      const plEl = e.target.closest('[data-open-pl]');
-      if (plEl) {
-        const pl = (NexoryStore.get().playlists || []).find((p) => p.id === plEl.dataset.openPl);
-        if (pl) { st.detail = { type: 'playlist', id: pl.id, title: pl.name, cover: pl.cover || null, tracks: pl.tracks || [] }; renderLibraryDetail(); }
-        return;
-      }
-      const albEl = e.target.closest('[data-open-album]');
-      if (albEl) {
-        const title = albEl.dataset.albTitle;
-        const tracks = allKnownTracks().filter((t) => (t.album || '').trim() === title);
-        st.detail = { type: 'album', title, cover: tracks.find((t) => t.cover)?.cover, tracks };
-        renderLibraryDetail();
-        return;
-      }
-      const artEl = e.target.closest('[data-open-artist]');
-      if (artEl) {
-        const name = artEl.dataset.openArtist;
-        const tracks = allKnownTracks().filter((t) => (t.artist || '').toLowerCase().includes(name.toLowerCase()));
-        st.detail = { type: 'artist', title: name, cover: tracks.find((t) => t.cover)?.cover, tracks };
-        renderLibraryDetail();
-      }
-    };
-
-    $('btn-detail-back').onclick = () => { st.detail = null; renderLibrary(); };
-    $('detail-actions').onclick = (e) => {
-      if (!st.detail) return;
-      if (e.target.closest('#btn-det-play') && st.detail.tracks.length) {
-        playQueue(st.detail.tracks, 0, false, st.detail.title);
-      } else if (e.target.closest('#btn-det-shuffle') && st.detail.tracks.length) {
-        st.shuffle = true; syncModeButtons();
-        playQueue(st.detail.tracks, Math.floor(Math.random() * st.detail.tracks.length), false, st.detail.title);
-      } else if (e.target.closest('#btn-det-rename')) {
-        st.plModalMode = 'rename';
-        $('modal-pl-name-title').textContent = 'Редактировать плейлист';
-        $('pl-modal-tabs').classList.add('hidden');
-        $('pl-modal-pane-create').classList.remove('hidden');
-        $('pl-modal-pane-import').classList.add('hidden');
-        $('pl-modal-url-hint').classList.add('hidden');
-        $('pl-modal-create-status').textContent = '';
-        $('btn-pl-modal-ok').textContent = 'Сохранить';
-        $('inp-pl-modal-name').value = st.detail.title;
-        setPlCoverPreview(st.detail.cover || '');
-        openModal('modal-pl-name');
-        setTimeout(() => $('inp-pl-modal-name')?.focus(), 40);
-      } else if (e.target.closest('#btn-det-delete')) {
-        NexoryStore.patch({ playlists: (NexoryStore.get().playlists || []).filter((p) => p.id !== st.detail.id) });
-        st.detail = null; renderLibrary(); toast('Плейлист удалён');
-      }
-    };
-
-    $('btn-pick-files').onclick = () => importLocalFiles('files');
-    $('btn-pick-folder').onclick = () => importLocalFiles('folder');
-
-    // Tauri native Drag & Drop audio files/folders!
-    NexoryDesktop.onFilesDropped(async (paths) => {
-      if (!paths?.length) return;
-      toast('Сканируем аудиофайлы...');
-      try {
-        const added = await NexoryDesktop.scanLocalPaths(paths);
-        await NexoryStore.refreshLocalData();
-        if (added?.length) {
-          toast(`Добавлено локальных треков: ${added.length}`);
-          st.detail = { type: 'offline', title: 'Скачанные', tracks: openOfflineTracksList() };
-          switchView('library');
-        } else {
-          toast('Поддерживаемые аудиофайлы не найдены');
-        }
-      } catch (e) {
-        toast(`Ошибка импорта файлов: ${e.message || e}`);
-      }
-    });
-
-    // Playlist Create/Rename & Auto-Import URL + Add-to-Playlist Modals
     $('btn-pl-modal-ok').onclick = async () => {
       const name = $('inp-pl-modal-name').value.trim();
       if (!name) return;
@@ -2183,27 +3100,39 @@
         const saved = { id: `pl_${Date.now()}`, name, cover: st.plModalCoverPath || null, tracks: [] };
         NexoryStore.patch({ playlists: [saved, ...(cfg.playlists || [])] });
         toast(`Плейлист «${name}» создан`);
-      } else if (st.plModalMode === 'rename' && st.detail?.id) {
-        NexoryStore.patch({
-          playlists: (cfg.playlists || []).map((p) => (
-            p.id === st.detail.id ? { ...p, name, cover: st.plModalCoverPath || p.cover || null } : p
-          )),
-        });
-        toast('Плейлист обновлён');
+      } else if (st.plModalMode === 'rename') {
+        const targetId = st.plRenameId || st.detail?.id;
+        if (targetId) {
+          NexoryStore.patch({
+            playlists: (cfg.playlists || []).map((p) => (
+              p.id === targetId ? { ...p, name, cover: st.plModalCoverPath || p.cover || null } : p
+            )),
+          });
+          if (st.detail?.type === 'playlist' && st.detail.id === targetId) {
+            st.detail.title = name;
+            if (st.plModalCoverPath) st.detail.cover = st.plModalCoverPath;
+          }
+          toast('Плейлист обновлён');
+        }
+        st.plRenameId = null;
       }
       closeModal('modal-pl-name');
       renderLibrary();
     };
+
+    // Add-to-Playlist Modal (supports single track & multi-select arrays)
     $('add-pl-list').onclick = (e) => {
       const row = e.target.closest('[data-pick-pl]');
       if (!row || !st.pendingAddTrack) return;
       const cfg = NexoryStore.get();
-      const k = trackKey(st.pendingAddTrack);
+      const items = Array.isArray(st.pendingAddTrack) ? st.pendingAddTrack : [st.pendingAddTrack];
       const atEnd = cfg.playlistAddPosition === 'end';
       const pls = (cfg.playlists || []).map((p) => {
         if (p.id !== row.dataset.pickPl) return p;
-        if ((p.tracks || []).some((x) => trackKey(x) === k)) return p;
-        const tracks = atEnd ? [...(p.tracks || []), st.pendingAddTrack] : [st.pendingAddTrack, ...(p.tracks || [])];
+        const existingKeys = new Set((p.tracks || []).map(trackKey));
+        const toAdd = items.filter((t) => !existingKeys.has(trackKey(t))).map((t) => ({ ...t, addedAt: t.addedAt || Date.now() }));
+        if (!toAdd.length) return p;
+        const tracks = atEnd ? [...(p.tracks || []), ...toAdd] : [...toAdd, ...(p.tracks || [])];
         return { ...p, tracks };
       });
       NexoryStore.patch({ playlists: pls });
@@ -2214,22 +3143,28 @@
     $('btn-quick-pl-create').onclick = () => {
       const name = $('quick-pl-name').value.trim();
       if (!name || !st.pendingAddTrack) return;
-      NexoryStore.patch({ playlists: [{ id: `pl_${Date.now()}`, name, tracks: [st.pendingAddTrack] }, ...(NexoryStore.get().playlists || [])] });
+      const items = Array.isArray(st.pendingAddTrack) ? st.pendingAddTrack : [st.pendingAddTrack];
+      NexoryStore.patch({
+        playlists: [{ id: `pl_${Date.now()}`, name, tracks: items.map((t) => ({ ...t, addedAt: t.addedAt || Date.now() })) }, ...(NexoryStore.get().playlists || [])],
+      });
       closeModal('modal-add-pl');
       toast(`Создан плейлист «${name}»`);
+      if (st.view === 'library') renderLibrary();
     };
     $('quick-pl-name').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') $('btn-quick-pl-create').click();
     });
 
-    // Import URL & JSON Backup
-    $('btn-import-run').onclick = () => runPlaylistImport($('import-url-input').value, $('import-status'), $('btn-import-run'), 'modal-import');
-    $('import-url-input').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') $('btn-import-run').click();
-    });
-    const exportJson = () => {
+    // JSON Backup in About pane
+    $('btn-export-json-about').onclick = () => {
       const cfg = NexoryStore.get();
-      const blob = new Blob([JSON.stringify({ likes: cfg.likes, playlists: cfg.playlists, recent: cfg.recent }, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({
+        likes: cfg.likes || [],
+        playlists: cfg.playlists || [],
+        recent: cfg.recent || [],
+        dislikes: cfg.dislikes || [],
+        folders: cfg.folders || [],
+      }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `nexory-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -2237,79 +3172,88 @@
       URL.revokeObjectURL(a.href);
       toast('Бэкап экспортирован');
     };
-    $('btn-export-json').onclick = exportJson;
-    $('btn-export-json-about').onclick = exportJson;
-    $('btn-import-json').onclick = () => $('file-import-json').click();
-    $('file-import-json').onchange = async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const data = JSON.parse(await file.text());
-        const cfg = NexoryStore.get();
-        NexoryStore.patch({
-          likes: Array.isArray(data.likes) ? data.likes : cfg.likes,
-          playlists: Array.isArray(data.playlists) ? data.playlists : cfg.playlists,
-          recent: Array.isArray(data.recent) ? data.recent : cfg.recent,
-        });
-        closeModal('modal-import');
-        renderLibrary();
-        toast('Медиатека восстановлена из JSON');
-      } catch { toast('Некорректный JSON'); }
-      e.target.value = '';
-    };
 
-    // Playback Controls (Dock + Main Player + Full Player + Mini)
-    for (const id of ['btn-play', 'np-btn-play', 'fp-btn-play', 'mini-play']) $(id).onclick = togglePlayPause;
-    for (const id of ['btn-next', 'np-btn-next', 'fp-btn-next', 'mini-next']) $(id).onclick = () => nextTrack(false);
-    for (const id of ['btn-prev', 'np-btn-prev', 'fp-btn-prev', 'mini-prev']) $(id).onclick = prevTrack;
-    const cycleRepeat = () => {
-      const order = ['off', 'all', 'one'];
-      st.repeat = order[(order.indexOf(st.repeat) + 1) % order.length];
-      syncModeButtons();
-      toast(st.repeat === 'one' ? 'Повтор трека' : (st.repeat === 'all' ? 'Повтор очереди' : 'Повтор выключен'));
-    };
+    // Native Drag & Drop audio files/folders
+    NexoryDesktop.onFilesDropped(async (paths) => {
+      if (!paths?.length) return;
+      toast('Сканируем аудиофайлы...');
+      try {
+        const added = await NexoryDesktop.scanLocalPaths(paths);
+        await NexoryStore.refreshLocalData();
+        if (added?.length) {
+          toast(`Добавлено локальных треков: ${added.length}`);
+          st.detail = { type: 'offline', title: 'Локальные / Офлайн', tracks: openOfflineTracksList() };
+          switchView('library');
+        } else {
+          toast('Поддерживаемые аудиофайлы не найдены');
+        }
+      } catch (e) {
+        toast(`Ошибка импорта файлов: ${e.message || e}`);
+      }
+    });
+
+    // Playback Controls (Dock + Main Player + Full Player)
+    for (const id of ['btn-play', 'np-btn-play', 'fp-btn-play']) $(id).onclick = togglePlayPause;
+    for (const id of ['btn-next', 'np-btn-next', 'fp-btn-next']) $(id).onclick = () => nextTrack(false);
+    for (const id of ['btn-prev', 'np-btn-prev', 'fp-btn-prev']) $(id).onclick = prevTrack;
     for (const id of ['btn-repeat', 'np-btn-repeat', 'fp-btn-repeat']) $(id).onclick = cycleRepeat;
-    const toggleShuffle = () => { st.shuffle = !st.shuffle; syncModeButtons(); toast(st.shuffle ? 'Перемешивание вкл.' : 'Перемешивание выкл.'); };
     for (const id of ['btn-shuffle', 'np-btn-shuffle', 'fp-btn-shuffle']) $(id).onclick = toggleShuffle;
     for (const id of ['btn-dock-like', 'np-btn-like', 'fp-btn-like']) $(id).onclick = () => toggleLike(currentTrack());
     for (const id of ['btn-dock-add', 'np-btn-add', 'fp-btn-add']) $(id).onclick = () => openAddToPlaylistModal(currentTrack());
 
-    // Volume (synced across Dock and Main Player)
-    const setVol = (v) => {
-      const nv = Math.max(0, Math.min(1, Number(v) || 0));
-      AudioFX.setMasterVolume(nv);
-      if (nv > 0) st.lastVolume = nv;
-      $('vol-slider').value = nv;
-      $('np-vol-slider').value = nv;
-    };
-    setVol(st.lastVolume);
-    $('vol-slider').oninput = (e) => setVol(e.target.value);
-    $('np-vol-slider').oninput = (e) => setVol(e.target.value);
-    const toggleMute = () => setVol(activeAudio().volume > 0 ? 0 : (st.lastVolume || 0.9));
-    $('btn-mute').onclick = toggleMute;
-    $('np-btn-mute').onclick = toggleMute;
+    // Dock Context Menu
+    $('dock-track-meta')?.addEventListener('contextmenu', (e) => {
+      const t = currentTrack();
+      if (t) openTrackContextMenu(e, t);
+    });
+    $('player-dock')?.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('button, input')) return;
+      const t = currentTrack();
+      if (t) openTrackContextMenu(e, t);
+    });
 
-    // Seekbars (Dock + Main Player + Full Player)
-    $('dock-progress-hit').onclick = (e) => {
+    // Volume (Dock Popover + Wheel + Main Player)
+    setVolumeLevel(st.lastVolume);
+    $('vol-slider').oninput = (e) => setVolumeLevel(e.target.value);
+    $('np-vol-slider').oninput = (e) => setVolumeLevel(e.target.value);
+    $('btn-mute').onclick = (e) => {
+      e.stopPropagation();
+      $('dock-vol-popover').classList.toggle('open');
+    };
+    $('btn-mute-toggle').onclick = toggleMute;
+    $('np-btn-mute').onclick = toggleMute;
+    const onVolWheel = (e) => {
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.05 : -0.05;
+      setVolumeLevel((activeAudio().volume ?? st.lastVolume) + step);
+    };
+    $('btn-mute').addEventListener('wheel', onVolWheel, { passive: false });
+    $('dock-vol-popover').addEventListener('wheel', onVolWheel, { passive: false });
+
+    // Seekbars (Dock Bottom Rail + Background-Progress Click-to-Seek + Main Player + Full Player)
+    const seekDockByEvent = (e, rectEl) => {
       const a = activeAudio();
       if (!a.duration) return;
-      const rect = e.currentTarget.getBoundingClientRect();
+      const rect = rectEl.getBoundingClientRect();
       const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       const fill = $('dock-progress-fill');
       fill.classList.add('jump');
-      a.currentTime = pct * a.duration;
-      fill.style.width = `${pct * 100}%`;
-      if ($('dock-bg-prog')) $('dock-bg-prog').style.width = `${pct * 100}%`;
-      if ($('dock-ring-fill')) $('dock-ring-fill').style.strokeDashoffset = String((126 * (1 - pct)).toFixed(2));
+      seekToSeconds(pct * a.duration);
       setTimeout(() => fill.classList.remove('jump'), 270);
     };
+    $('dock-progress-hit').onclick = (e) => { e.stopPropagation(); seekDockByEvent(e, e.currentTarget); };
+    $('player-dock').addEventListener('click', (e) => {
+      if (!NexoryStore.get().miniProgressBg) return;
+      if (e.target.closest('button, input, .dock-track-meta, .dock-right-pill')) return;
+      seekDockByEvent(e, $('player-dock'));
+    });
     const wireCanvasSeek = (wrapEl) => {
       const apply = (ev) => {
         const a = activeAudio();
         if (!a.duration) return;
         const rect = wrapEl.getBoundingClientRect();
         const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-        a.currentTime = pct * a.duration;
+        seekToSeconds(pct * a.duration);
       };
       wrapEl.addEventListener('pointerdown', (e) => { st.seekScrubbing = true; wrapEl.setPointerCapture(e.pointerId); apply(e); });
       wrapEl.addEventListener('pointermove', (e) => { if (st.seekScrubbing) apply(e); });
@@ -2318,7 +3262,7 @@
     wireCanvasSeek($('fp-seek-wrap'));
     wireCanvasSeek($('np-seek-wrap'));
 
-    // Full-Player open/close & bottom toolbar
+    // Full-Player open/close, bottom toolbar & queue panel
     $('dock-cover-btn').onclick = () => openFullPlayer(false);
     $('dock-track-meta').onclick = () => openFullPlayer(false);
     $('btn-dock-lyrics').onclick = () => openFullPlayer(true);
@@ -2328,7 +3272,13 @@
       st.lyricsOpen = !st.lyricsOpen;
       $('full-player').classList.toggle('lyrics-on', st.lyricsOpen);
       $('btn-fp-lyrics').classList.toggle('active', st.lyricsOpen);
-      if (st.lyricsOpen) loadLyricsForCurrent();
+      if (st.lyricsOpen) {
+        if (NexoryStore.get().fpViewMode === 'cover') {
+          NexoryStore.patch({ fpViewMode: 'both' });
+          applyAppearance();
+        }
+        loadLyricsForCurrent();
+      }
     };
     $('btn-fp-mode').onclick = () => {
       const cur = NexoryStore.get().fpMode || 'standard';
@@ -2343,18 +3293,20 @@
       applyAppearance();
     };
     $('btn-fp-cache').onclick = () => cacheTrackOffline(currentTrack());
-    $('btn-fp-queue').onclick = () => { closeFullPlayer(); switchView('player'); };
-    $('fp-lyrics-box').onclick = (e) => {
-      const line = e.target.closest('.lyric-line');
-      if (!line) return;
-      const sec = Number(line.dataset.ltime);
-      if (Number.isFinite(sec)) {
-        const a = activeAudio();
-        a.currentTime = sec;
-        if (a.paused) a.play().catch(() => {});
-      }
+    $('btn-fp-queue').onclick = () => {
+      const panel = $('fp-queue-panel');
+      if (!panel) return;
+      const open = !panel.classList.contains('open');
+      panel.classList.toggle('open', open);
+      $('btn-fp-queue').classList.toggle('active', open);
+      if (open) renderMainPlayerQueue();
     };
-    // Right-Click Karaoke Quick Settings Popover (1:1 Dotify, auto-clamped to viewport!)
+    $('btn-fp-queue-close')?.addEventListener('click', () => {
+      $('fp-queue-panel')?.classList.remove('open');
+      $('btn-fp-queue')?.classList.remove('active');
+    });
+
+    // Right-Click Karaoke Quick Settings Popover
     $('fp-lyrics-box').addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -2362,11 +3314,21 @@
       syncSettingsControls();
       pop.classList.add('open');
       const pw = pop.offsetWidth || 300;
-      const ph = pop.offsetHeight || 460;
+      const ph = pop.offsetHeight || 480;
       pop.style.left = `${Math.max(14, Math.min(window.innerWidth - pw - 14, e.clientX))}px`;
       pop.style.top = `${Math.max(14, Math.min(window.innerHeight - ph - 14, e.clientY))}px`;
     });
     $('btn-ly-pop-close').onclick = () => $('lyrics-ctx-popover').classList.remove('open');
+    $('btn-ly-copy-line')?.addEventListener('click', () => {
+      const txt = window.NexoryKaraoke?.getContextLineText?.() || '';
+      if (txt) {
+        navigator.clipboard?.writeText(txt).catch(() => {});
+        toast('Строка скопирована');
+      } else {
+        toast('Нет текста для копирования');
+      }
+      $('lyrics-ctx-popover')?.classList.remove('open');
+    });
     $('ly-pop-view').onclick = (e) => {
       const b = e.target.closest('[data-fpv]');
       if (!b) return;
@@ -2397,37 +3359,21 @@
       const v = Number(e.target.value) || 0;
       NexoryStore.patch({ lyricsOffsetMs: v });
       syncSettingsControls();
-      st.activeLyricIdx = -1;
-      syncLyricsHighlight();
+      window.NexoryKaraoke?.syncTick?.(getSmoothTime(), 0, NexoryStore.get());
     };
 
-    // AudioFX Modal
-    const openFx = () => { renderAudioFxModal(); openModal('modal-fx'); };
-    $('btn-dock-fx').onclick = openFx;
-    $('np-btn-fx').onclick = openFx;
-    $('btn-fp-fx').onclick = openFx;
-    $('btn-open-fx-settings').onclick = openFx;
+    // AudioFX Modal open + EQ bars drag + Reset / Save
+    $('btn-dock-fx').onclick = openFxModal;
+    $('np-btn-fx').onclick = openFxModal;
+    $('btn-fp-fx').onclick = openFxModal;
+    $('btn-open-fx-settings').onclick = openFxModal;
 
-    $('fx-speed-pills').onclick = (e) => {
-      const b = e.target.closest('[data-speed]');
-      if (!b) return;
-      AudioFX.attachDecks(deckA, deckB);
-      AudioFX.setSpeed(b.dataset.speed);
-      renderAudioFxModal();
-    };
     $('range-fx-speed').oninput = (e) => {
       const v = Number(e.target.value);
       AudioFX.setSpeed('custom', v);
       $('val-fx-speed').textContent = `${v.toFixed(2)}×`;
       setSliderFill(e.target, $('fill-fx-speed'));
       updateFxSummary();
-    };
-    $('fx-eq-presets').onclick = (e) => {
-      const b = e.target.closest('[data-eqpreset]');
-      if (!b) return;
-      AudioFX.attachDecks(deckA, deckB);
-      AudioFX.setPreset(b.dataset.eqpreset);
-      renderAudioFxModal();
     };
     $('fx-eq-bars').addEventListener('pointerdown', (e) => {
       const track = e.target.closest('[data-eq-band]');
@@ -2438,9 +3384,9 @@
         const rect = track.getBoundingClientRect();
         const db = Math.round(Math.max(0, Math.min(1, 1 - (ev.clientY - rect.top) / rect.height)) * 24 - 12);
         AudioFX.setBand(band, db);
-        $(`eq-db-${band}`).textContent = `${db > 0 ? '+' : ''}${db} dB`;
-        $(`eq-fill-${band}`).style.height = `${((db + 12) / 24) * 100}%`;
-        qsa('#fx-eq-presets .seg-btn').forEach((b) => b.classList.remove('active'));
+        if ($(`eq-db-${band}`)) $(`eq-db-${band}`).textContent = `${db > 0 ? '+' : ''}${db} dB`;
+        if ($(`eq-fill-${band}`)) $(`eq-fill-${band}`).style.height = `${((db + 12) / 24) * 100}%`;
+        qsa('#fx-eq-presets .seg-btn, #fx-custom-presets-list .fx-custom-preset-pill').forEach((b) => b.classList.remove('active'));
         updateFxSummary();
       };
       track.setPointerCapture(e.pointerId);
@@ -2450,13 +3396,6 @@
       track.addEventListener('pointermove', move);
       track.addEventListener('pointerup', up);
     });
-    $('fx-space-pills').onclick = (e) => {
-      const b = e.target.closest('[data-space]');
-      if (!b) return;
-      AudioFX.attachDecks(deckA, deckB);
-      AudioFX.setSpace(b.dataset.space);
-      renderAudioFxModal();
-    };
     $('range-fx-reverb').oninput = (e) => {
       AudioFX.attachDecks(deckA, deckB);
       AudioFX.setReverb(Number(e.target.value));
@@ -2465,8 +3404,15 @@
       updateFxSummary();
     };
     $('btn-fx-reset').onclick = () => {
-      AudioFX.setSpeed('default', 1.0); AudioFX.setPreset('neutral'); AudioFX.setSpace('normal'); AudioFX.setReverb(0);
-      AudioFX.save(); renderAudioFxModal(); toast('AudioFX сброшен');
+      AudioFX.setSpeed('default', 1.0);
+      AudioFX.setPreamp(0);
+      AudioFX.setPreset('flat');
+      AudioFX.setSpaceConfig({ mode: 'normal', intensity: 85, speed: 0.2 });
+      AudioFX.setReverbMode('off');
+      AudioFX.setReverb(0);
+      AudioFX.save();
+      renderAudioFxModal();
+      toast('AudioFX сброшен');
     };
     $('btn-fx-save').onclick = () => { AudioFX.save(); closeModal('modal-fx'); toast('AudioFX сохранён'); };
 
@@ -2487,7 +3433,7 @@
       });
     };
 
-    // General settings
+    // General settings (startupMode & unplugPause handled by NexorySettingsUI)
     $('set-lang-grid').onclick = (e) => { const b = e.target.closest('[data-lang]'); if (b) { NexoryStore.patch({ language: b.dataset.lang }); applyLanguage(b.dataset.lang); syncSettingsControls(); toast(b.dataset.lang === 'en' ? 'Language updated' : 'Язык обновлён'); } };
     $('set-addpos-grid').onclick = (e) => { const b = e.target.closest('[data-addpos]'); if (b) { NexoryStore.patch({ playlistAddPosition: b.dataset.addpos }); syncSettingsControls(); } };
     $('set-saver-grid').onclick = (e) => { const b = e.target.closest('[data-saver]'); if (b) { NexoryStore.patch({ resourceSaver: b.dataset.saver }); syncSettingsControls(); } };
@@ -2497,7 +3443,7 @@
         await NexoryDesktop.setAutostart(next);
         $('sw-autostart').classList.toggle('on', next);
         toast(next ? 'Автозапуск Windows включён' : 'Автозапуск Windows отключён');
-      } catch (e) { toast(`Ошибка автозапуска: ${e}`); }
+      } catch (err) { toast(`Ошибка автозапуска: ${err}`); }
     };
     $('sw-tray').onclick = () => {
       const next = !(NexoryStore.get().minimizeToTray !== false);
@@ -2506,7 +3452,7 @@
       syncSettingsControls();
     };
 
-    // Audio settings
+    // Audio settings (gapless, ducking, queueSimilar, queueFollowing handled by NexorySettingsUI)
     $('sel-audio-device').onchange = async (e) => {
       const ok = await AudioFX.applyOutputDevice(e.target.value);
       AudioFX.save();
@@ -2534,7 +3480,7 @@
       AudioFX.save(); syncSettingsControls(); updateFxSummary();
     };
 
-    // Storage settings
+    // Storage settings (clear-search-history & reset-track-settings handled by NexorySettingsUI)
     $('sw-autocache-listened').onclick = () => {
       NexoryStore.patch({ autoCacheListened: !NexoryStore.get().autoCacheListened });
       syncSettingsControls();
@@ -2590,12 +3536,15 @@
       try {
         const user = await NexoryApi.yandex.validate(tok);
         NexoryStore.patch({ yandexToken: tok, yandexUser: user });
-        syncSettingsControls(); toast(`Яндекс подключён: ${user}`); prefetchHomeWave();
+        syncSettingsControls(); toast(`Яндекс подключён: ${user}`); prefetchHomeData();
       } catch (e) { toast(e.message); }
     };
     $('btn-disc-ym').onclick = () => {
       $('inp-ym-token').value = '';
       NexoryStore.patch({ yandexToken: '', yandexUser: '' });
+      st.ymReleases = [];
+      st.ymCharts = [];
+      renderHomeSections();
       syncSettingsControls(); toast('Яндекс Музыка отключена');
     };
     $('btn-check-vk').onclick = async () => {
@@ -2663,20 +3612,7 @@
       } catch (e) { $('proxy-test-result').textContent = String(e); }
     };
 
-    // Global Hotkey recorder
-    qsa('.hotkey-btn').forEach((btn) => {
-      btn.onclick = () => {
-        st.recordingHotkey = btn.dataset.hk;
-        qsa('.hotkey-btn').forEach((b) => b.classList.remove('recording'));
-        btn.classList.add('recording');
-        btn.textContent = 'Нажми комбинацию...';
-      };
-    });
-
-    // Look & Appearance settings
-    $('theme-mode-bar').onclick = (e) => { const b = e.target.closest('[data-tmode]'); if (b) { NexoryStore.patch({ themeMode: b.dataset.tmode }); applyAppearance(); } };
-    $('themes-grid').onclick = (e) => { const c = e.target.closest('[data-tgroup]'); if (c) { NexoryStore.patch({ themeGroup: c.dataset.tgroup }); applyAppearance(); } };
-    $('fonts-grid').onclick = (e) => { const b = e.target.closest('[data-font]'); if (b) { NexoryStore.patch({ font: b.dataset.font }); applyAppearance(); } };
+    // Look & Appearance settings (themes, fonts, tabs pos/style/adaptive/autohide handled by NexorySettingsUI)
     $('btn-upload-font').onclick = async () => {
       const p = await NexoryDesktop.pickCustomFile('Выбрать шрифт', ['ttf', 'otf', 'woff', 'woff2']).catch(() => null);
       if (!p) return;
@@ -2684,15 +3620,13 @@
       NexoryStore.patch({ customFontPath: p, customFontName: name, font: 'NexoryCustomFont' });
       applyAppearance(); toast(`Шрифт «${name}» загружен`);
     };
-    $('btn-remove-font').onclick = () => { NexoryStore.patch({ customFontPath: '', customFontName: '', font: 'MedeoSans' }); applyAppearance(); };
+    $('btn-remove-font').onclick = () => { NexoryStore.patch({ customFontPath: '', customFontName: '', font: 'YS Text' }); applyAppearance(); };
     $('font-weight-grid').onclick = (e) => { const b = e.target.closest('[data-fw]'); if (b) { NexoryStore.patch({ fontWeight: b.dataset.fw }); applyAppearance(); } };
     $('rounding-grid').onclick = (e) => { const b = e.target.closest('[data-round]'); if (b) { NexoryStore.patch({ rounding: b.dataset.round }); applyAppearance(); } };
     $('sw-platforms').onclick = () => { NexoryStore.patch({ showPlatforms: !(NexoryStore.get().showPlatforms !== false) }); applyAppearance(); };
     $('win-buttons-grid').onclick = (e) => { const b = e.target.closest('[data-wbtn]'); if (b) { NexoryStore.patch({ windowButtons: b.dataset.wbtn }); applyAppearance(); } };
     $('scale-win-grid').onclick = (e) => { const b = e.target.closest('[data-scale]'); if (b) { NexoryStore.patch({ scaleWindowed: Number(b.dataset.scale) }); applyAppearance(); } };
     $('scale-fs-grid').onclick = (e) => { const b = e.target.closest('[data-scalefs]'); if (b) { NexoryStore.patch({ scaleFullscreen: b.dataset.scalefs === 'auto' ? 'auto' : Number(b.dataset.scalefs) }); applyAppearance(); } };
-    $('tabs-pos-grid').onclick = (e) => { const b = e.target.closest('[data-tpos]'); if (b) { NexoryStore.patch({ tabsPosition: b.dataset.tpos }); applyAppearance(); } };
-    $('tabs-style-grid').onclick = (e) => { const b = e.target.closest('[data-tstyle]'); if (b) { NexoryStore.patch({ tabsStyle: b.dataset.tstyle }); applyAppearance(); } };
     $('search-mode-grid').onclick = (e) => { const b = e.target.closest('[data-smode]'); if (b) { NexoryStore.patch({ searchMode: b.dataset.smode }); syncSettingsControls(); } };
     $('range-font-size').oninput = (e) => { NexoryStore.patch({ fontSize: Number(e.target.value) }); applyAppearance(); };
     $('range-glass-blur').oninput = (e) => { NexoryStore.patch({ glassBlur: Number(e.target.value) }); applyAppearance(); };
@@ -2701,7 +3635,15 @@
     // Player & 4 Dotify Mini-player Presets settings
     $('fp-mode-grid').onclick = (e) => { const b = e.target.closest('[data-fpmode]'); if (b) { NexoryStore.patch({ fpMode: b.dataset.fpmode }); applyAppearance(); } };
     $('fp-bg-grid').onclick = (e) => { const b = e.target.closest('[data-fpbg]'); if (b) { NexoryStore.patch({ fpBgMode: b.dataset.fpbg }); applyAppearance(); } };
-    $('sw-visualizer').onclick = () => { NexoryStore.patch({ fpVisualizer: !(NexoryStore.get().fpVisualizer !== false) }); syncSettingsControls(); };
+    $('sw-visualizer').onclick = () => {
+      const next = !(NexoryStore.get().fpVisualizer !== false);
+      const curPlace = NexoryStore.get().visPlacement || 'off';
+      NexoryStore.patch({
+        fpVisualizer: next,
+        visPlacement: next ? (curPlace === 'off' ? 'strip' : curPlace) : 'off',
+      });
+      applyAppearance();
+    };
     $('seek-styles-grid').onclick = (e) => { const c = e.target.closest('[data-seekstyle]'); if (c) { NexoryStore.patch({ seekStyle: c.dataset.seekstyle }); applyAppearance(); toast('Стиль ползунка обновлён'); } };
     $('mini-preset-grid').onclick = (e) => {
       const c = e.target.closest('[data-mpreset]');
@@ -2727,26 +3669,32 @@
     $('mini-border-grid').onclick = (e) => { const b = e.target.closest('[data-mbord]'); if (b) { NexoryStore.patch({ miniBorderShape: b.dataset.mbord, miniPreset: 'custom' }); applyAppearance(); } };
     $('mini-style-grid').onclick = (e) => { const b = e.target.closest('[data-mstyle]'); if (b) { NexoryStore.patch({ miniStyle: b.dataset.mstyle }); applyAppearance(); } };
 
-    // Overlay settings
+    // Overlay settings (#sw-overlay & #range-ov-opacity; mode/9-pos/size/border/follow handled by NexorySettingsUI)
     const applyOv = async (patch) => {
-      const ov = { ...(NexoryStore.get().overlay || { enabled: false, position: 'top-right', opacity: 0.88, width: 340, height: 64 }), ...patch };
+      const cur = NexoryStore.get().overlay || { enabled: false, mode: 'disabled', position: 'bottom-right', opacity: 0.88, size: 1.0, border: 'default', follow: false };
+      const ov = { ...cur, ...patch };
+      if ('enabled' in patch) {
+        ov.mode = patch.enabled ? (cur.mode && cur.mode !== 'disabled' ? cur.mode : 'card') : 'disabled';
+      }
       NexoryStore.patch({ overlay: ov });
       syncSettingsControls();
       await NexoryDesktop.setOverlay(ov).catch(() => {});
-      if (ov.enabled) pushOverlay(true);
+      if (ov.enabled) {
+        pushOverlay(true);
+        setTimeout(() => pushOverlay(true), 180);
+      }
     };
     $('sw-overlay').onclick = () => applyOv({ enabled: !NexoryStore.get().overlay?.enabled });
-    $('overlay-pos-grid').onclick = (e) => { const b = e.target.closest('[data-ovpos]'); if (b) applyOv({ position: b.dataset.ovpos }); };
     $('range-ov-opacity').oninput = (e) => applyOv({ opacity: Number(e.target.value) / 100 });
 
-    // Custom Wallpaper & CSS
+    // Custom Wallpaper & CSS (wallpaperDim & customPresets handled by NexorySettingsUI)
     $('btn-pick-wallpaper').onclick = async () => {
       const p = await NexoryDesktop.pickCustomFile('Выбрать обои', ['png', 'jpg', 'jpeg', 'webp']).catch(() => null);
       if (!p) return;
       NexoryStore.patch({ wallpaperPath: p });
       applyAppearance(); toast('Обои применены');
     };
-    $('btn-clear-wallpaper').onclick = () => { NexoryStore.patch({ wallpaperPath: '' }); applyAppearance(); toast('Обои сброшены'); };
+    $('btn-clear-wallpaper').onclick = () => { NexoryStore.patch({ wallpaperPath: '', wallpaperDim: 0 }); applyAppearance(); toast('Обои сброшены'); };
     $('range-wp-blur').oninput = (e) => { NexoryStore.patch({ wallpaperBlur: Number(e.target.value) }); applyAppearance(); };
     $('range-wp-opacity').oninput = (e) => { NexoryStore.patch({ wallpaperOpacity: Number(e.target.value) }); applyAppearance(); };
     $('btn-apply-css').onclick = () => { NexoryStore.patch({ customCss: $('inp-custom-css').value }); applyAppearance(); toast('Пользовательский CSS применён'); };
@@ -2754,10 +3702,10 @@
 
     $('btn-reset-settings').onclick = () => {
       NexoryStore.patch({
-        themeGroup: 'amoled', themeMode: 'dark', font: 'MedeoSans', customFontPath: '',
-        fontSize: 15, fontWeight: '400', rounding: 'medium', tabsPosition: 'left',
-        tabsStyle: 'compact', windowButtons: 'auto', scaleWindowed: 100,
-        wallpaperPath: '', customCss: '',
+        themeGroup: 'amoled', themeMode: 'dark', adaptcover: false, font: 'YS Text', customFontPath: '',
+        fontSize: 15, fontWeight: 'auto', rounding: 'medium', tabsPosition: 'left',
+        tabsStyle: 'default', adaptiveTabs: false, autohide: false, windowButtons: 'auto', scaleWindowed: 100,
+        wallpaperPath: '', wallpaperDim: 0, customCss: '',
       });
       applyAppearance(); toast('Оформление сброшено');
     };
@@ -2766,12 +3714,35 @@
     qsa('[data-close-modal]').forEach((b) => { b.onclick = () => closeModal(b.dataset.closeModal); });
     qsa('.modal-backdrop').forEach((m) => { m.addEventListener('click', (e) => { if (e.target === m) m.classList.remove('open'); }); });
 
-    // Global Tauri media keys & custom shortcuts
-    NexoryDesktop.onMediaKey((key) => {
-      if (key === 'toggle') togglePlayPause();
-      else if (key === 'next') nextTrack(false);
-      else if (key === 'prev') prevTrack();
+    // Global Tauri media keys, tray actions, overlay actions & OS media session
+    NexoryDesktop.onMediaKey((key) => executeActionById(key));
+
+    NexoryDesktop.onTrayAction?.((act) => {
+      if (act === 'prev') prevTrack();
+      else if (act === 'next') nextTrack(false);
+      else if (act === 'toggle') togglePlayPause();
     });
+
+    NexoryDesktop.onOverlayAction?.((payload) => {
+      if (!payload || !payload.action) return;
+      const { action, value } = payload;
+      if (action === 'ready') pushOverlay(true);
+      else if (action === 'toggle') togglePlayPause();
+      else if (action === 'next') nextTrack(false);
+      else if (action === 'prev') prevTrack();
+      else if (action === 'cycle-repeat') cycleRepeat();
+      else if (action === 'toggle-shuffle') toggleShuffle();
+      else if (action === 'seek' && value != null) {
+        const a = activeAudio();
+        if (a && Number.isFinite(a.duration) && a.duration > 0) {
+          const ratio = Number(value) > 1 ? Number(value) / 100 : Number(value);
+          seekToSeconds(Math.max(0, Math.min(1, ratio)) * a.duration);
+        }
+      } else if (action === 'volume' && value != null) {
+        setVolumeLevel(value);
+      }
+    });
+
     if ('mediaSession' in navigator) {
       try {
         navigator.mediaSession.setActionHandler('play', () => activeAudio().play().catch(() => {}));
@@ -2781,56 +3752,74 @@
       } catch {}
     }
 
-    // Keyboard shortcuts + Hotkey recording
-    window.addEventListener('keydown', async (e) => {
-      if (st.recordingHotkey) {
-        e.preventDefault();
-        if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-        const parts = [];
-        if (e.ctrlKey) parts.push('Ctrl');
-        if (e.altKey) parts.push('Alt');
-        if (e.shiftKey) parts.push('Shift');
-        const keyName = e.code === 'Space' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.code);
-        parts.push(keyName);
-        const combo = parts.join('+');
-        const act = st.recordingHotkey;
-        st.recordingHotkey = null;
-        qsa('.hotkey-btn').forEach((b) => b.classList.remove('recording'));
-        const nextHk = { ...(NexoryStore.get().hotkeys || {}), [act]: combo };
-        NexoryStore.patch({ hotkeys: nextHk });
-        syncSettingsControls();
-        await NexoryDesktop.setGlobalHotkeys(nextHk).catch(() => {});
-        toast(`Горячая клавиша сохранена: ${combo}`);
-        return;
-      }
+    // In-app keyboard shortcuts (dispatches all 21 configured keybinds, ignoring inputs & recording mode)
+    window.addEventListener('keydown', (e) => {
+      if (document.querySelector('.hotkey-btn.recording')) return;
 
       const tag = document.activeElement?.tagName;
-      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        closeFullPlayer();
-        closeSettingsOverlay();
-        openSearch();
-        return;
-      }
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
+
       if (e.key === 'Escape') {
         closeTopSearch();
         closeSettingsOverlay();
         qsa('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
         $('ctx-menu').classList.remove('open');
         $('lyrics-ctx-popover')?.classList.remove('open');
+        $('dock-vol-popover')?.classList.remove('open');
         closeFullPlayer();
         return;
       }
+
       if (typing) return;
-      const a = activeAudio();
+
+      const pressed = eventToNormalizedCombo(e);
+      if (pressed) {
+        const hotkeys = NexoryStore.get().hotkeys || {};
+        const defs = window.NexorySettingsUI?.KEYBIND_DEFS || [];
+        const matched = defs.find((d) => {
+          const bound = hotkeys[d.id];
+          return bound && normalizeComboStr(bound) === pressed;
+        });
+        if (matched) {
+          e.preventDefault();
+          executeActionById(matched.id);
+          return;
+        }
+      }
+
       if (e.code === 'Space') { e.preventDefault(); togglePlayPause(); }
-      else if (e.key === 'ArrowRight' && a.duration) a.currentTime = Math.min(a.duration, a.currentTime + 5);
-      else if (e.key === 'ArrowLeft' && a.duration) a.currentTime = Math.max(0, a.currentTime - 5);
+      else if (e.key === 'ArrowRight') seekRelative(5);
+      else if (e.key === 'ArrowLeft') seekRelative(-5);
       else if (e.key.toLowerCase() === 'f') st.fpOpen ? closeFullPlayer() : openFullPlayer(null);
-      else if (e.key.toLowerCase() === 'l') toggleLike(currentTrack());
-      else if (e.key.toLowerCase() === 'e') openFx();
     });
+  }
+
+  // ===== STARTUP RESTORATION =====
+  async function restoreStartupSession() {
+    const cfg = NexoryStore.get();
+    const mode = cfg.startupMode || 'disabled';
+    if (mode === 'disabled') return;
+    const sess = cfg.lastSession;
+    if (!sess || !Array.isArray(sess.queue) || !sess.queue.length) return;
+
+    const idx = Math.max(0, Math.min(Number(sess.queueIdx) || 0, sess.queue.length - 1));
+    if (mode === 'track') {
+      const t = sess.queue[idx];
+      if (!t) return;
+      st.queue = [{ ...t }];
+      st.queueIdx = 0;
+      st.queueContext = 'Последний трек';
+      st.isWaveQueue = false;
+      await loadCurrentTrack(false, false, null);
+      renderMainPlayerQueue();
+    } else if (mode === 'queue') {
+      st.queue = sess.queue.map((t) => ({ ...t }));
+      st.queueIdx = idx;
+      st.queueContext = sess.queueContext || 'Очередь воспроизведения';
+      st.isWaveQueue = Boolean(sess.isWaveQueue);
+      await loadCurrentTrack(false, false, Number(sess.cur) || 0);
+      renderMainPlayerQueue();
+    }
   }
 
   // ===== BOOT =====
@@ -2839,10 +3828,16 @@
     await NexoryStore.refreshLocalData();
     const cfg = NexoryStore.get();
 
+    AudioFX.setDucking(Boolean(cfg.ducking ?? AudioFX.getState().ducking));
     NexoryDesktop.setTrayBehavior(cfg.minimizeToTray !== false).catch(() => {});
-    if (cfg.hotkeys) NexoryDesktop.setGlobalHotkeys(cfg.hotkeys).catch(() => {});
-    if (cfg.overlay?.enabled) NexoryDesktop.setOverlay(cfg.overlay).catch(() => {});
+    if (cfg.hotkeys) {
+      NexoryDesktop.setGlobalHotkeys(filterGlobalHotkeys(cfg.hotkeys)).catch(() => {});
+    }
+    if (cfg.overlay?.enabled && (cfg.overlay?.mode || 'card') !== 'disabled') {
+      NexoryDesktop.setOverlay(cfg.overlay).catch(() => {});
+    }
 
+    initModules();
     await applyAppearance();
     updateHeroGreeting();
     updateFxSummary();
@@ -2860,12 +3855,14 @@
 
     initLottieDucks();
     bindEvents();
+    setupDeviceUnplugListener();
+    await restoreStartupSession();
     renderHomeSections();
     renderMainPlayerQueue();
     syncPlayIcons();
     syncModeButtons();
     requestAnimationFrame(animLoop);
-    prefetchHomeWave();
+    prefetchHomeData();
   }
 
   document.addEventListener('DOMContentLoaded', init);
