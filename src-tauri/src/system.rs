@@ -419,14 +419,25 @@ static OVERLAY_OP_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 pub fn hide_overlay(app: &tauri::AppHandle) -> Result<(), String> {
     let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
     if let Some(w) = app.get_webview_window("overlay") {
+        let _ = app.emit_to("overlay", "overlay-state-changed", serde_json::json!({ "active": false }));
         let _ = w.hide();
+    }
+    Ok(())
+}
+
+pub fn destroy_overlay(app: &tauri::AppHandle) -> Result<(), String> {
+    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    if let Some(w) = app.get_webview_window("overlay") {
+        let _ = app.emit_to("overlay", "overlay-state-changed", serde_json::json!({ "active": false }));
+        let _ = w.hide();
+        let _ = w.close();
     }
     Ok(())
 }
 
 pub fn apply_overlay(app: &tauri::AppHandle, cfg: &OverlayConfig) -> Result<(), String> {
     if !cfg.is_active() {
-        return hide_overlay(app);
+        return destroy_overlay(app);
     }
 
     let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
@@ -469,6 +480,7 @@ pub fn apply_overlay(app: &tauri::AppHandle, cfg: &OverlayConfig) -> Result<(), 
     if !win.is_visible().unwrap_or(false) {
         let _ = win.show();
     }
+    let _ = app.emit_to("overlay", "overlay-state-changed", serde_json::json!({ "active": true }));
     let _ = app.emit_to(
         "overlay",
         "overlay-data",

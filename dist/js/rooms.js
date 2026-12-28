@@ -1753,6 +1753,9 @@
 
   function updateProgressOnly() {
     if (state.renderedMode !== 'active') return;
+    if (document.hidden || document.body.classList.contains('win-bg-idle')) return;
+    const roomView = $('view-rooms');
+    if (roomView && !roomView.classList.contains('active')) return;
     const fill = $('rm-prog-fill');
     const curEl = $('rm-prog-cur');
     const durEl = $('rm-prog-dur');

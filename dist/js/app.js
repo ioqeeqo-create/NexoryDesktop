@@ -125,6 +125,8 @@
     lastDiscordKey: '',
     winFocused: true,
     sysThemeBound: false,
+    lottieDucks: {},
+    gpuAccelDisabledBoot: false,
   };
 
   // ===== UTILITIES =====
@@ -395,10 +397,11 @@
         wpLayer.style.backgroundImage = `url("${wUrl}")`;
         wpLayer.style.setProperty('--wp-blur', `${cfg.wallpaperBlur ?? 12}px`);
         wpLayer.style.setProperty('--wp-opacity', String((cfg.wallpaperOpacity ?? 32) / 100));
+        wpLayer.classList.toggle('is-animated-wp', /\.gif(?:$|\?)|^data:image\/gif/i.test(String(cfg.wallpaperPath || '')));
         wpLayer.classList.add('active');
       }
     } else {
-      wpLayer.classList.remove('active');
+      wpLayer.classList.remove('active', 'is-animated-wp');
       wpLayer.style.backgroundImage = '';
     }
     root.style.setProperty('--wall-dim', String(Math.max(0, Math.min(90, Number(cfg.wallpaperDim ?? 0))) / 100));
@@ -447,6 +450,14 @@
     return ['none', 'normal', 'gaming'].includes(m) ? m : 'normal';
   }
 
+  function isOverlayAllowed(cfg = NexoryStore.get()) {
+    const ov = cfg.overlay || {};
+    const ovMode = ov.mode || (ov.enabled ? 'card' : 'disabled');
+    if (!ov.enabled || ovMode === 'disabled') return false;
+    if (getOptMode(cfg) === 'gaming' && cfg.optGamingHideOverlay !== false) return false;
+    return true;
+  }
+
   function isAppRenderPaused(cfg = NexoryStore.get()) {
     if (document.hidden) return true;
     const mode = getOptMode(cfg);
@@ -457,10 +468,41 @@
     return false;
   }
 
+  function syncLottieDucks() {
+    const cfg = NexoryStore.get();
+    const allow = !isAppRenderPaused(cfg) && getOptMode(cfg) !== 'gaming' && !st.fpOpen;
+    const checks = {
+      'duck-lib': allow && st.view === 'library' && !$('lib-empty')?.classList.contains('hidden'),
+      'duck-search': allow && st.view === 'search' && !$('win-search-empty')?.classList.contains('hidden'),
+    };
+    for (const [id, anim] of Object.entries(st.lottieDucks || {})) {
+      if (!anim) continue;
+      try {
+        if (checks[id]) anim.play();
+        else anim.pause();
+      } catch {}
+    }
+  }
+
+  function syncActiveTimeUI() {
+    const a = activeAudio();
+    if (!a) return;
+    const dur = Number.isFinite(a.duration) ? a.duration : 0;
+    const cur = Number.isFinite(a.currentTime) ? a.currentTime : 0;
+    const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+    updateDockProgressUI(pct, cur, dur);
+    if ($('fp-cur-time')) $('fp-cur-time').textContent = fmtTime(cur);
+    if ($('fp-dur-time')) $('fp-dur-time').textContent = fmtTime(dur);
+    if ($('np-cur-time')) $('np-cur-time').textContent = fmtTime(cur);
+    if ($('np-dur-time')) $('np-dur-time').textContent = fmtTime(dur);
+  }
+
   function syncBackgroundIdleState() {
     const paused = isAppRenderPaused();
     document.body.classList.toggle('win-bg-idle', paused);
+    syncLottieDucks();
     if (!paused) {
+      syncActiveTimeUI();
       wakeAnimLoop();
       st.waveEngine?.wake?.();
     }
@@ -469,12 +511,17 @@
   function updateOptimizationUI() {
     const cfg = NexoryStore.get();
     const mode = getOptMode(cfg);
+    const wantDisableGpu = Boolean(cfg.optDisableGpuAccel);
+    const needsRestart = wantDisableGpu !== Boolean(st.gpuAccelDisabledBoot);
+
     qsa('#opt-mode-cards .opt-mode-card').forEach((b) => {
       b.classList.toggle('active', b.dataset.opt === mode);
     });
     $('sw-opt-pause-unfocused')?.classList.toggle('on', cfg.optPauseUnfocused !== false);
     $('sw-opt-gaming-audio')?.classList.toggle('on', cfg.optGamingLightAudio !== false);
     $('sw-opt-gaming-overlay')?.classList.toggle('on', cfg.optGamingHideOverlay !== false);
+    $('sw-opt-disable-gpu')?.classList.toggle('on', wantDisableGpu);
+    $('btn-opt-relaunch')?.classList.toggle('hidden', !needsRestart);
 
     if ($('opt-tel-wave')) {
       $('opt-tel-wave').textContent = mode === 'gaming'
@@ -482,9 +529,15 @@
         : (mode === 'normal' ? '30 FPS · автостоп' : '60 FPS (полная)');
     }
     if ($('opt-tel-blur')) {
-      $('opt-tel-blur').textContent = mode === 'gaming'
-        ? 'Отключён (0% GPU)'
-        : (mode === 'normal' ? 'Оптимизирован' : 'Полный блюр');
+      if (st.gpuAccelDisabledBoot) {
+        $('opt-tel-blur').textContent = 'Софт-рендер (0% GPU)';
+      } else if (needsRestart && wantDisableGpu) {
+        $('opt-tel-blur').textContent = 'Нужен перезапуск → 0% GPU';
+      } else {
+        $('opt-tel-blur').textContent = mode === 'gaming'
+          ? 'Без блюра · 0% GPU в фоне'
+          : (mode === 'normal' ? 'Оптимизирован · автосон' : 'Полный аппаратный');
+      }
     }
     if ($('opt-tel-audio')) {
       $('opt-tel-audio').textContent = (mode === 'gaming' && cfg.optGamingLightAudio !== false)
@@ -507,11 +560,10 @@
       AudioFX.setLightAudioMode(mode === 'gaming' && cfg.optGamingLightAudio !== false);
     }
 
-    // Hide transparent overlay window in Gaming mode if enabled (prevents Windows MPO / CS2 FPS drop!)
-    const hideOvInGame = mode === 'gaming' && cfg.optGamingHideOverlay !== false;
-    if (hideOvInGame) {
+    // Destroy overlay process in Gaming mode if enabled (prevents Windows MPO / CS2 FPS drop & frees GPU/RAM!)
+    if (!isOverlayAllowed(cfg)) {
       NexoryDesktop.setOverlay({ enabled: false, mode: 'disabled' }).catch(() => {});
-    } else if (cfg.overlay?.enabled && (cfg.overlay?.mode || 'card') !== 'disabled') {
+    } else {
       NexoryDesktop.setOverlay(cfg.overlay).catch(() => {});
     }
 
@@ -801,6 +853,7 @@
       $('win-search-empty').classList.toggle('hidden', hasAny);
       setTimeout(() => $('win-search-input')?.focus(), 40);
     }
+    syncLottieDucks();
   }
 
   // ===== HOME =====
@@ -1791,9 +1844,9 @@
 
   function pushOverlay(force = false) {
     const cfg = NexoryStore.get();
+    if (!isOverlayAllowed(cfg)) return;
     const ov = cfg.overlay || {};
-    const ovMode = ov.mode || (ov.enabled ? 'card' : 'disabled');
-    if (!ov.enabled || ovMode === 'disabled') return;
+    const ovMode = ov.mode || 'card';
     const now = performance.now();
     if (!force && now - st.lastOverlayPush < 500) return;
     st.lastOverlayPush = now;
@@ -1837,6 +1890,7 @@
   function openFullPlayer(withLyrics = null) {
     st.fpOpen = true;
     $('full-player').classList.add('open');
+    syncLottieDucks();
     wakeAnimLoop();
     const viewMode = NexoryStore.get().fpViewMode || 'both';
     if (withLyrics !== null) {
@@ -1859,6 +1913,7 @@
     st.fpOpen = false;
     $('full-player').classList.remove('open');
     $('lyrics-ctx-popover')?.classList.remove('open');
+    syncLottieDucks();
     if (st.view === 'home') st.waveEngine?.wake?.();
   }
 
@@ -2306,9 +2361,20 @@
   function initLottieDucks() {
     if (!window.lottie) return;
     for (const id of ['duck-lib', 'duck-search']) {
-      if (!$(id)) continue;
-      try { window.lottie.loadAnimation({ container: $(id), renderer: 'svg', loop: true, autoplay: true, path: 'assets/dotify/duck.json' }); } catch {}
+      const box = $(id);
+      if (!box) continue;
+      try {
+        // Start PAUSED (autoplay: false) — only animate when that exact empty state is visible & focused!
+        st.lottieDucks[id] = window.lottie.loadAnimation({
+          container: box,
+          renderer: 'svg',
+          loop: true,
+          autoplay: false,
+          path: 'assets/dotify/duck.json',
+        });
+      } catch {}
     }
+    syncLottieDucks();
   }
 
   // ===== AUDIO DECK LISTENERS =====
@@ -2366,19 +2432,24 @@
       const cur = el.currentTime || 0;
       st.smoothAnchorAudio = cur;
       st.smoothAnchorPerf = performance.now();
-      const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
-      updateDockProgressUI(pct, cur, dur);
-      $('fp-cur-time').textContent = fmtTime(cur);
-      $('fp-dur-time').textContent = fmtTime(dur);
-      $('np-cur-time').textContent = fmtTime(cur);
-      $('np-dur-time').textContent = fmtTime(dur);
-      if (!st.fpOpen && (st.lyricsOpen || NexoryStore.get().overlay?.enabled)) {
-        window.NexoryKaraoke?.syncTick?.(cur, 0.016, NexoryStore.get());
+      const cfg = NexoryStore.get();
+      // Skip all visual DOM/SVG progress repaints while unfocused/minimized (prevents 3D GPU compositing in background!)
+      if (!isAppRenderPaused(cfg)) {
+        const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+        updateDockProgressUI(pct, cur, dur);
+        $('fp-cur-time').textContent = fmtTime(cur);
+        $('fp-dur-time').textContent = fmtTime(dur);
+        $('np-cur-time').textContent = fmtTime(cur);
+        $('np-dur-time').textContent = fmtTime(dur);
+        if (!st.fpOpen && (st.lyricsOpen || isOverlayAllowed(cfg))) {
+          window.NexoryKaraoke?.syncTick?.(cur, 0.016, cfg);
+        }
+      } else if (isOverlayAllowed(cfg)) {
+        window.NexoryKaraoke?.syncTick?.(cur, 0.016, cfg);
       }
       saveLastSession(false);
       pushOverlay(false);
 
-      const cfg = NexoryStore.get();
       const fx = AudioFX.getState();
       const fadeSec = Math.max(1, Math.min(12, Number(fx.crossfadeSec) || 4));
 
@@ -3010,17 +3081,16 @@
     bindDeckEvents(deckA);
     bindDeckEvents(deckB);
 
-    // Window focus & resize tracking (resource saver + scale + ducking)
-    window.addEventListener('focus', () => {
-      st.winFocused = true;
-      AudioFX.setDucking(undefined, false);
+    // Window focus & resize tracking (authoritative Rust Win32 focus + DOM fallback)
+    const setWinFocus = (focused) => {
+      st.winFocused = Boolean(focused);
+      if (st.winFocused) AudioFX.setDucking(undefined, false);
+      else if (AudioFX.getState().ducking) AudioFX.setDucking(undefined, true);
       syncBackgroundIdleState();
-    });
-    window.addEventListener('blur', () => {
-      st.winFocused = false;
-      if (AudioFX.getState().ducking) AudioFX.setDucking(undefined, true);
-      syncBackgroundIdleState();
-    });
+    };
+    window.addEventListener('focus', () => setWinFocus(true));
+    window.addEventListener('blur', () => setWinFocus(false));
+    NexoryDesktop.onWinFocus?.((focused) => setWinFocus(focused));
     document.addEventListener('visibilitychange', () => {
       syncBackgroundIdleState();
     });
@@ -4080,6 +4150,19 @@
         applyOptimizationMode();
       };
     }
+    if ($('sw-opt-disable-gpu')) {
+      $('sw-opt-disable-gpu').onclick = () => {
+        const next = !Boolean(NexoryStore.get().optDisableGpuAccel);
+        NexoryStore.patch({ optDisableGpuAccel: next });
+        updateOptimizationUI();
+        toast(next ? 'Нажми «Перезапустить» для режима 0% GPU' : 'Нажми «Перезапустить» чтобы вернуть GPU-ускорение');
+      };
+    }
+    if ($('btn-opt-relaunch')) {
+      $('btn-opt-relaunch').onclick = () => {
+        NexoryDesktop.relaunchApp?.().catch((e) => toast(`Ошибка перезапуска: ${e}`));
+      };
+    }
 
     $('set-saver-grid').onclick = (e) => { const b = e.target.closest('[data-saver]'); if (b) { NexoryStore.patch({ resourceSaver: b.dataset.saver }); syncSettingsControls(); syncBackgroundIdleState(); } };
     $('sw-autostart').onclick = async () => {
@@ -4391,6 +4474,12 @@
       }
       NexoryStore.patch({ overlay: ov });
       syncSettingsControls();
+      const updatedCfg = NexoryStore.get();
+      if (!isOverlayAllowed(updatedCfg)) {
+        await NexoryDesktop.setOverlay({ enabled: false, mode: 'disabled' }).catch(() => {});
+        if (ov.enabled) toast('Оверлей скрыт активным режимом «Для игр»');
+        return;
+      }
       await NexoryDesktop.setOverlay(ov).catch(() => {});
       if (ov.enabled) {
         pushOverlay(true);
@@ -4542,13 +4631,16 @@
     await NexoryStore.refreshLocalData();
     const cfg = NexoryStore.get();
 
+    st.gpuAccelDisabledBoot = Boolean(await NexoryDesktop.getGpuAccelState?.().catch(() => false));
     AudioFX.setDucking(Boolean(cfg.ducking ?? AudioFX.getState().ducking));
     NexoryDesktop.setTrayBehavior(cfg.minimizeToTray !== false).catch(() => {});
     if (cfg.hotkeys) {
       NexoryDesktop.setGlobalHotkeys(filterGlobalHotkeys(cfg.hotkeys)).catch(() => {});
     }
-    if (cfg.overlay?.enabled && (cfg.overlay?.mode || 'card') !== 'disabled') {
+    if (isOverlayAllowed(cfg)) {
       NexoryDesktop.setOverlay(cfg.overlay).catch(() => {});
+    } else {
+      NexoryDesktop.setOverlay({ enabled: false, mode: 'disabled' }).catch(() => {});
     }
 
     initModules();

@@ -40,6 +40,7 @@ struct AppState {
     proxy: AudioProxy,
     discord: DiscordState,
     hotkeys: Mutex<HotkeyMap>,
+    gpu_accel_disabled: bool,
 }
 
 fn sync_overlay_follow_now(app: &tauri::AppHandle) {
@@ -811,7 +812,7 @@ async fn set_overlay(
     *state.last_overlay_cfg.lock().unwrap() = Some(cfg.clone());
 
     if !cfg.is_active() {
-        return system::hide_overlay(&app);
+        return system::destroy_overlay(&app);
     }
 
     if cfg.follow {
@@ -854,7 +855,32 @@ fn overlay_action(app: tauri::AppHandle, action: String, value: Option<f64>) {
 
 #[tauri::command]
 fn overlay_update(app: tauri::AppHandle, payload: serde_json::Value) {
-    let _ = app.emit_to("overlay", "overlay-data", payload);
+    if let Some(w) = app.get_webview_window("overlay") {
+        if w.is_visible().unwrap_or(false) {
+            let _ = app.emit_to("overlay", "overlay-data", payload);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_gpu_accel_state(state: tauri::State<'_, AppState>) -> bool {
+    state.gpu_accel_disabled
+}
+
+#[tauri::command]
+fn relaunch_app(app: tauri::AppHandle) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    std::process::Command::new(&exe)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Не удалось перезапустить Nexory: {e}"))?;
+    let app_exit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        app_exit.exit(0);
+    });
+    Ok(())
 }
 
 fn extract_yandex_token(u: &tauri::Url) -> Option<String> {
@@ -1340,6 +1366,24 @@ fn main() {
     let data_dir = app_data_dir();
     let db = Arc::new(Database::open(data_dir).expect("Failed to open Nexory SQLite DB"));
 
+    // Apply optional 0% GPU WebView2 software rendering flag before WebView2 initializes
+    let gpu_accel_disabled = db
+        .get_kv("config")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("optDisableGpuAccel").and_then(|b| b.as_bool()))
+        .unwrap_or(false);
+    if gpu_accel_disabled {
+        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").unwrap_or_default();
+        let next_args = if existing.trim().is_empty() {
+            "--disable-gpu --disable-gpu-compositing".to_string()
+        } else {
+            format!("{} --disable-gpu --disable-gpu-compositing", existing.trim())
+        };
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", next_args);
+    }
+
     let saved_proxy = db.get_kv("proxyUrl").ok().flatten();
     let http_client = system::build_http_client(saved_proxy.as_deref())
         .or_else(|_| system::build_http_client(None))
@@ -1380,6 +1424,7 @@ fn main() {
             hotkeys: Mutex::new(HotkeyMap {
                 bindings: initial_hotkeys,
             }),
+            gpu_accel_disabled,
         })
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -1406,7 +1451,11 @@ fn main() {
                         .collect();
                     let _ = window.emit("files-dropped", list);
                 }
-                WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_)
+                WindowEvent::Focused(focused) if window.label() == "main" => {
+                    let _ = window.emit("win-focus", *focused);
+                    sync_overlay_follow(window.app_handle());
+                }
+                WindowEvent::Resized(_) | WindowEvent::Moved(_)
                     if window.label() == "main" =>
                 {
                     sync_overlay_follow(window.app_handle());
@@ -1522,6 +1571,8 @@ fn main() {
             set_overlay_expanded,
             overlay_action,
             overlay_update,
+            get_gpu_accel_state,
+            relaunch_app,
             yandex_oauth_login,
             discord_oauth_login,
             check_app_update,

@@ -61,6 +61,7 @@ const NexoryStore = (() => {
     optGamingHideOverlay: true,
     optGamingLightAudio: true,
     optPauseUnfocused: true,
+    optDisableGpuAccel: false,
 
     // Audio & Queue Behavior
     waveMood: 'default',

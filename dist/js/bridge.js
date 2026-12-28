@@ -95,6 +95,8 @@ window.NexoryDesktop = (() => {
       value: value != null && Number.isFinite(Number(value)) ? Number(value) : null,
     }),
     overlayUpdate: (payload) => invoke('overlay_update', { payload }),
+    getGpuAccelState: () => invoke('get_gpu_accel_state'),
+    relaunchApp: () => invoke('relaunch_app'),
     yandexOAuthLogin: () => invoke('yandex_oauth_login'),
     discordOAuthLogin: () => invoke('discord_oauth_login'),
     checkAppUpdate: () => invoke('check_app_update'),
@@ -113,5 +115,6 @@ window.NexoryDesktop = (() => {
     onYandexOAuthToken: (cb) => listen('yandex-oauth-token', cb),
     onDiscordAppId: (cb) => listen('discord-app-id', cb),
     onUpdateProgress: (cb) => listen('update-progress', cb),
+    onWinFocus: (cb) => listen('win-focus', cb),
   };
 })();

@@ -2669,11 +2669,15 @@ body.win-bg-idle .fp-ambient-bg-2 {
 .opt-tel-k { font-size: 11px; color: var(--text-tertiary); }
 .opt-tel-v { font-size: 13px; font-weight: 700; color: var(--text-primary); }
 
-/* Normal optimization: cap heavy backdrop-filter blur in background */
+/* Normal optimization: pause all animations & animated GIF wallpapers in background */
 html[data-opt-mode="normal"] body.win-bg-idle *,
 html[data-opt-mode="normal"] body.win-bg-idle *::before,
 html[data-opt-mode="normal"] body.win-bg-idle *::after {
   animation-play-state: paused !important;
+}
+html[data-opt-mode="normal"] body.win-bg-idle .wallpaper-layer.is-animated-wp,
+html[data-opt-mode="gaming"] .wallpaper-layer.is-animated-wp {
+  visibility: hidden !important;
 }
 
 /* Gaming optimization: 0% GPU compositor cost (kills ALL backdrop-filter, heavy blurs, animations & transitions!) */
