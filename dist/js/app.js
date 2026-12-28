@@ -431,6 +431,7 @@
     applyLanguage(cfg.language || 'ru');
     renderSeekStyles();
     syncSettingsControls();
+    syncSettingsIntuitiveState();
     updateNextTrackPreview();
     if (st.lyricsOpen && window.NexoryKaraoke) {
       window.NexoryKaraoke.syncTick(getSmoothTime(), 0, cfg);
@@ -1867,14 +1868,71 @@
     $('settings-overlay')?.classList.remove('open');
   }
 
+  const SETTINGS_DESCS = {
+    general: 'Язык, поведение окна, автозапуск и экономия ресурсов',
+    audio: 'Устройство вывода, качество, кроссфейд, громкость и AudioFX',
+    storage: 'Локальные папки с музыкой, офлайн-кэш и очистка данных',
+    integrations: 'Подключение Яндекс Музыки, VK, SoundCloud и Discord RPC',
+    proxy: 'Свой HTTP или SOCKS5 прокси для всех сетевых запросов',
+    keybinds: 'Глобальные медиа-клавиши и горячие клавиши внутри приложения',
+    about: 'Версия сборки, экспорт медиатеки и сброс оформления',
+    look: 'Темы, шрифты, скругления, стекло, масштаб и расположение вкладок',
+    player: 'Обложка, фон, очередь, живой визуализатор, караоке и полоса перемотки',
+    miniplayer: 'Внешний вид нижней панели и компактного окна поверх всех окон',
+    overlay: 'Плавающий виджет трека и караоке поверх игр и рабочих окон',
+    custom: 'Свои обои, пользовательский CSS и сохранение пресетов оформления',
+  };
+
+  function syncSettingsIntuitiveState() {
+    const cfg = NexoryStore.get();
+    const depMap = {
+      crossfade: Boolean(cfg.crossfade),
+      showQueue: cfg.showQueue !== false,
+      fpVisualizer: cfg.fpVisualizer !== false,
+      overlayEnabled: Boolean(cfg.overlayEnabled),
+      discordRpc: Boolean(cfg.discordRpc),
+    };
+    qsa('[data-dep-of]').forEach((el) => {
+      const key = el.getAttribute('data-dep-of');
+      if (key in depMap) {
+        el.classList.toggle('is-dep-disabled', !depMap[key]);
+      }
+    });
+
+    // Live sidebar status badges (skip if search query is active so hit counts stay visible)
+    const searchVal = ($('settings-search-input')?.value || '').trim();
+    if (searchVal) return;
+
+    const setBadge = (pane, text, isOn = false) => {
+      const b = document.querySelector(`[data-sbadge="${pane}"]`);
+      if (!b) return;
+      b.textContent = text || '';
+      b.classList.remove('hit');
+      b.classList.toggle('on', Boolean(text && isOn));
+    };
+
+    const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId].filter((v) => String(v || '').trim()).length;
+    setBadge('integrations', connected > 0 ? `${connected}/3` : '', connected > 0);
+    setBadge('audio', cfg.crossfade ? `${cfg.crossfadeSec || 4}с` : '', Boolean(cfg.crossfade));
+    setBadge('overlay', cfg.overlayEnabled ? 'Вкл' : '', Boolean(cfg.overlayEnabled));
+    setBadge('proxy', String(cfg.proxyUrl || '').trim() ? 'Вкл' : '', Boolean(String(cfg.proxyUrl || '').trim()));
+    setBadge('look', cfg.adaptcover ? 'Под трек' : '', Boolean(cfg.adaptcover));
+  }
+
   function selectSettingsPane(pane) {
     st.activeSettingsPane = pane;
     qsa('#settings-nav .snav-btn').forEach((b) => b.classList.toggle('active', b.dataset.spane === pane));
     qsa('#settings-content .spane').forEach((p) => p.classList.toggle('active', p.id === `spane-${pane}`));
     const dict = I18N[NexoryStore.get().language || 'ru'] || I18N.ru;
     $('settings-pane-title').textContent = dict.panes[pane] || SETTINGS_TITLES[pane] || 'Настройки';
+    if ($('settings-pane-desc')) {
+      $('settings-pane-desc').textContent = SETTINGS_DESCS[pane] || '';
+    }
+    const sc = $('settings-content');
+    if (sc) sc.scrollTop = 0;
     if (pane === 'storage') refreshStorageUI();
     if (pane === 'audio') refreshAudioDevicesUI();
+    syncSettingsIntuitiveState();
   }
 
   function loadSettingsInputs() {
@@ -1888,6 +1946,7 @@
     $('inp-proxy-url').value = cfg.proxyUrl || '';
     $('inp-custom-css').value = cfg.customCss || '';
     syncSettingsControls();
+    syncSettingsIntuitiveState();
     updateFxSummary();
   }
 
@@ -3435,12 +3494,62 @@
       const b = e.target.closest('[data-spane]');
       if (b) selectSettingsPane(b.dataset.spane);
     };
-    $('settings-search-input').oninput = (e) => {
-      const q = e.target.value.trim().toLowerCase();
+    const runSettingsSearch = (raw) => {
+      const q = String(raw || '').trim().toLowerCase();
+      $('settings-search-clear')?.classList.toggle('show', Boolean(q));
+      qsa('#settings-content .search-hit').forEach((el) => el.classList.remove('search-hit'));
+
+      if (!q) {
+        qsa('#settings-nav .snav-btn').forEach((b) => b.classList.remove('hidden'));
+        syncSettingsIntuitiveState();
+        return;
+      }
+
+      let firstMatchedPane = null;
       qsa('#settings-nav .snav-btn').forEach((b) => {
-        b.classList.toggle('hidden', q && !b.textContent.toLowerCase().includes(q));
+        const paneId = b.dataset.spane;
+        const paneEl = $(`spane-${paneId}`);
+        const navMatch = b.textContent.toLowerCase().includes(q);
+        let hits = 0;
+        if (paneEl) {
+          qsa('.scard-row, .capsule-slider-row', paneEl).forEach((row) => {
+            if (row.textContent.toLowerCase().includes(q)) {
+              row.classList.add('search-hit');
+              hits += 1;
+            }
+          });
+        }
+        const matched = navMatch || hits > 0;
+        b.classList.toggle('hidden', !matched);
+        const badge = b.querySelector('.snav-badge');
+        if (badge) {
+          badge.classList.remove('on');
+          if (hits > 0) {
+            badge.textContent = String(hits);
+            badge.classList.add('hit');
+          } else {
+            badge.textContent = '';
+            badge.classList.remove('hit');
+          }
+        }
+        if (matched && !firstMatchedPane) firstMatchedPane = paneId;
       });
+
+      if (firstMatchedPane && firstMatchedPane !== st.activeSettingsPane) {
+        selectSettingsPane(firstMatchedPane);
+      }
+      const firstHit = $(`spane-${st.activeSettingsPane}`)?.querySelector('.search-hit');
+      if (firstHit) firstHit.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
+
+    $('settings-search-input').oninput = (e) => runSettingsSearch(e.target.value);
+    if ($('settings-search-clear')) {
+      $('settings-search-clear').onclick = () => {
+        $('settings-search-input').value = '';
+        runSettingsSearch('');
+        $('settings-search-input').focus();
+      };
+    }
 
     // General settings (startupMode & unplugPause handled by NexorySettingsUI)
     $('set-lang-grid').onclick = (e) => { const b = e.target.closest('[data-lang]'); if (b) { NexoryStore.patch({ language: b.dataset.lang }); applyLanguage(b.dataset.lang); syncSettingsControls(); toast(b.dataset.lang === 'en' ? 'Language updated' : 'Язык обновлён'); } };

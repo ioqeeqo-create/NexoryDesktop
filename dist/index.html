@@ -625,57 +625,61 @@
   <div class="settings-overlay" id="settings-overlay">
     <div class="settings-sheet">
       <aside class="settings-sidebar">
-        <div class="settings-sidebar-scroll" id="settings-nav">
-          <div class="settings-brand-card">
+        <div class="settings-search-top">
+          <div class="settings-brand-card" style="margin-bottom:10px">
             <img src="assets/images/nexory-icon.png" alt="" />
             <div>
               <div style="font-weight:700;font-size:13.5px">Nexory Desktop</div>
               <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.3</div>
             </div>
           </div>
-
-          <div class="settings-group-label" data-i18n="sg-app">Приложение</div>
-          <button class="snav-btn active" data-spane="general"><span class="ico ico-settings"></span><span>Общее</span></button>
-          <button class="snav-btn" data-spane="audio"><span class="ico ico-headphones"></span><span>Аудио</span></button>
-          <button class="snav-btn" data-spane="storage"><span class="ico ico-database"></span><span>Хранилище</span></button>
-          <button class="snav-btn" data-spane="integrations"><span class="ico ico-link-round"></span><span>Интеграции</span></button>
-          <button class="snav-btn" data-spane="proxy"><span class="ico ico-global"></span><span>Прокси</span></button>
-          <button class="snav-btn" data-spane="keybinds"><span class="ico ico-keyboard"></span><span>Клавиши</span></button>
-          <button class="snav-btn" data-spane="about"><span class="ico ico-info"></span><span>О приложении</span></button>
-
-          <div class="settings-group-label" data-i18n="sg-ui">Интерфейс</div>
-          <button class="snav-btn" data-spane="look"><span class="ico ico-palette"></span><span>Вид</span></button>
-          <button class="snav-btn" data-spane="player"><span class="ico ico-play-circle"></span><span>Плеер</span></button>
-          <button class="snav-btn" data-spane="miniplayer"><span class="ico ico-pip"></span><span>Мини плеер</span></button>
-          <button class="snav-btn" data-spane="overlay"><span class="ico ico-layers"></span><span>Оверлей</span></button>
-          <button class="snav-btn" data-spane="custom"><span class="ico ico-pen"></span><span>Кастом</span></button>
-        </div>
-        <div class="settings-search-foot">
           <div class="settings-search-box">
             <span class="ico ico-xs ico-search" style="color:var(--text-tertiary)"></span>
-            <input id="settings-search-input" type="text" placeholder="Поиск" />
+            <input id="settings-search-input" type="text" placeholder="Найти настройку..." />
+            <button type="button" class="settings-search-clear" id="settings-search-clear" title="Очистить поиск">✕</button>
           </div>
+        </div>
+        <div class="settings-sidebar-scroll" id="settings-nav">
+          <div class="settings-group-label" data-i18n="sg-app">Приложение</div>
+          <button class="snav-btn active" data-spane="general"><span class="ico ico-settings"></span><span>Общее</span><span class="snav-badge" data-sbadge="general"></span></button>
+          <button class="snav-btn" data-spane="audio"><span class="ico ico-headphones"></span><span>Аудио</span><span class="snav-badge" data-sbadge="audio"></span></button>
+          <button class="snav-btn" data-spane="storage"><span class="ico ico-database"></span><span>Хранилище</span><span class="snav-badge" data-sbadge="storage"></span></button>
+          <button class="snav-btn" data-spane="integrations"><span class="ico ico-link-round"></span><span>Интеграции</span><span class="snav-badge" data-sbadge="integrations"></span></button>
+          <button class="snav-btn" data-spane="proxy"><span class="ico ico-global"></span><span>Прокси</span><span class="snav-badge" data-sbadge="proxy"></span></button>
+          <button class="snav-btn" data-spane="keybinds"><span class="ico ico-keyboard"></span><span>Клавиши</span><span class="snav-badge" data-sbadge="keybinds"></span></button>
+          <button class="snav-btn" data-spane="about"><span class="ico ico-info"></span><span>О приложении</span><span class="snav-badge" data-sbadge="about"></span></button>
+
+          <div class="settings-group-label" data-i18n="sg-ui">Интерфейс</div>
+          <button class="snav-btn" data-spane="look"><span class="ico ico-palette"></span><span>Вид</span><span class="snav-badge" data-sbadge="look"></span></button>
+          <button class="snav-btn" data-spane="player"><span class="ico ico-play-circle"></span><span>Плеер</span><span class="snav-badge" data-sbadge="player"></span></button>
+          <button class="snav-btn" data-spane="miniplayer"><span class="ico ico-pip"></span><span>Мини плеер</span><span class="snav-badge" data-sbadge="miniplayer"></span></button>
+          <button class="snav-btn" data-spane="overlay"><span class="ico ico-layers"></span><span>Оверлей</span><span class="snav-badge" data-sbadge="overlay"></span></button>
+          <button class="snav-btn" data-spane="custom"><span class="ico ico-pen"></span><span>Кастом</span><span class="snav-badge" data-sbadge="custom"></span></button>
         </div>
       </aside>
 
       <div class="settings-content" id="settings-content">
         <div class="settings-content-head">
-          <h2 id="settings-pane-title">Общее</h2>
+          <div>
+            <h2 id="settings-pane-title">Общее</h2>
+            <div class="settings-pane-desc" id="settings-pane-desc">Язык, поведение окна, автозапуск и экономия ресурсов</div>
+          </div>
           <button class="icon-action" id="btn-settings-close" title="Закрыть настройки (Esc)">✕</button>
         </div>
 
         <!-- 1. ОБЩЕЕ -->
         <div class="spane active" id="spane-general">
           <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-settings"></span>Язык и плейлисты</div>
             <div class="scard-row">
-              <div><div class="scard-label">Язык приложения</div><div class="scard-desc">Язык интерфейса</div></div>
+              <div><div class="scard-label">Язык приложения</div><div class="scard-desc">Язык меню, кнопок и разделов</div></div>
               <div class="seg-grid" id="set-lang-grid">
                 <button class="seg-btn active" data-lang="ru">Русский</button>
                 <button class="seg-btn" data-lang="en">English</button>
               </div>
             </div>
             <div class="scard-row">
-              <div><div class="scard-label">Добавление в плейлист</div><div class="scard-desc">Куда встаёт новый трек</div></div>
+              <div><div class="scard-label">Куда добавлять новый трек в плейлист</div><div class="scard-desc">Позиция при добавлении трека через кнопку «+»</div></div>
               <div class="seg-grid" id="set-addpos-grid">
                 <button class="seg-btn active" data-addpos="start">В начало</button>
                 <button class="seg-btn" data-addpos="end">В конец</button>
@@ -683,6 +687,7 @@
             </div>
           </div>
           <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-layers"></span>Запуск и поведение окна</div>
             <div class="scard-row">
               <div><div class="scard-label">Автозапуск Windows</div><div class="scard-desc">Nexory открывается сам при входе в Windows</div></div>
               <button class="dot-switch" id="sw-autostart"></button>
@@ -717,12 +722,13 @@
         <!-- 2. АУДИО -->
         <div class="spane" id="spane-audio">
           <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-headphones"></span>Вывод и качество звука</div>
             <div class="scard-row">
-              <div><div class="scard-label">Устройство вывода</div><div class="scard-desc">Выбор динамиков или наушников</div></div>
+              <div><div class="scard-label">Устройство вывода</div><div class="scard-desc">Динамики, наушники или внешняя звуковая карта</div></div>
               <select class="select-input" id="sel-audio-device" style="max-width:290px"></select>
             </div>
             <div class="scard-row">
-              <div><div class="scard-label">Качество аудио</div><div class="scard-desc">Предпочитаемый битрейт потоков Яндекс Музыки</div></div>
+              <div><div class="scard-label">Качество потока</div><div class="scard-desc">Предпочитаемый битрейт для Яндекс Музыки</div></div>
               <div class="seg-grid" id="audio-quality-grid">
                 <button class="seg-btn" data-aq="low">Низкое</button>
                 <button class="seg-btn" data-aq="medium">Среднее</button>
@@ -730,41 +736,48 @@
                 <button class="seg-btn" data-aq="max">Макс.</button>
               </div>
             </div>
+          </div>
+          <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-play-circle"></span>Переходы и громкость</div>
             <div class="scard-row">
-              <div><div class="scard-label">Воспроизведение без пауз (Gapless)</div><div class="scard-desc">Предзагружает следующий трек для бесшовного перехода</div></div>
+              <div><div class="scard-label">Без пауз между треками</div><div class="scard-desc">Заранее подгружает следующий трек для бесшовного стыка</div></div>
               <button class="dot-switch on" id="sw-gapless"></button>
             </div>
             <div class="scard-row">
-              <div><div class="scard-label">Кроссфейд</div><div class="scard-desc">Плавный переход одного трека в следующий</div></div>
+              <div><div class="scard-label">Плавный переход треков (Кроссфейд)</div><div class="scard-desc">Текущий трек мягко затухает, пока следующий плавно набирает громкость</div></div>
               <button class="dot-switch" id="sw-crossfade"></button>
             </div>
-            <div class="capsule-slider-row">
-              <div class="capsule-slider-head"><span>Длительность кроссфейда</span><span id="val-crossfade-sec">4 с</span></div>
+            <div class="capsule-slider-row is-dep" data-dep-of="crossfade">
+              <div class="capsule-slider-head"><span>Длительность плавного перехода</span><span id="val-crossfade-sec">4 с</span></div>
               <div class="capsule-slider">
                 <div class="capsule-slider-fill" id="fill-crossfade-sec"></div>
                 <input type="range" id="range-crossfade-sec" min="1" max="12" step="1" value="4" />
               </div>
             </div>
             <div class="scard-row">
-              <div><div class="scard-label">Нормализация громкости</div><div class="scard-desc">Выравнивает громкость между тихими и громкими треками (DynamicsCompressor)</div></div>
+              <div><div class="scard-label">Выравнивание громкости</div><div class="scard-desc">Делает тихие и громкие треки примерно одинаковыми по уровню</div></div>
               <button class="dot-switch" id="sw-normalization"></button>
             </div>
             <div class="scard-row">
-              <div><div class="scard-label">Приглушение звука (Ducking)</div><div class="scard-desc">Плавно снижает громкость при системном приглушении</div></div>
+              <div><div class="scard-label">Приглушение звука</div><div class="scard-desc">Мягко снижает громкость при системных уведомлениях</div></div>
               <button class="dot-switch" id="sw-ducking"></button>
             </div>
+          </div>
+          <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-queue"></span>Поведение очереди</div>
             <div class="scard-row">
-              <div><div class="scard-label">Продолжать очередь похожими треками</div><div class="scard-desc">Когда очередь заканчивается, подхватывает похожие треки</div></div>
+              <div><div class="scard-label">Продолжать очередь похожими треками</div><div class="scard-desc">Когда список заканчивается, музыка не останавливается</div></div>
               <button class="dot-switch on" id="sw-queue-similar"></button>
             </div>
             <div class="scard-row">
-              <div><div class="scard-label">Добавлять следующие треки из списка</div><div class="scard-desc">Автоматически ставить следующие треки альбома/плейлиста в очередь</div></div>
+              <div><div class="scard-label">Добавлять следующие треки из списка</div><div class="scard-desc">При запуске трека в альбоме или плейлисте остальные встают в очередь</div></div>
               <button class="dot-switch on" id="sw-queue-following"></button>
             </div>
           </div>
           <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-fx"></span>Эквалайзер и эффекты</div>
             <div class="scard-row">
-              <div><div class="scard-label">Эквалайзер и эффекты (AudioFX)</div><div class="scard-desc" id="fx-summary-text">6-полосный EQ, 8D / 16D, Reverb, Скорость</div></div>
+              <div><div class="scard-label">Панель AudioFX</div><div class="scard-desc" id="fx-summary-text">6-полосный EQ, 8D / 16D, Reverb, Скорость</div></div>
               <button class="btn-primary-pill" id="btn-open-fx-settings">Открыть AudioFX</button>
             </div>
           </div>
@@ -1110,6 +1123,7 @@
         <!-- 9. ПЛЕЕР -->
         <div class="spane" id="spane-player">
           <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-play-circle"></span>Обложка и фон плеера</div>
             <div class="scard-label">Режим обложки в полноэкранном плеере</div>
             <div class="seg-grid" id="fp-mode-grid">
               <button class="seg-btn active" data-fpmode="standard">Стандартный</button>
@@ -1153,12 +1167,12 @@
           </div>
 
           <div class="scard">
-            <div class="scard-label">Очередь и визуализатор</div>
+            <div class="scard-head-title"><span class="ico ico-queue"></span>Очередь воспроизведения</div>
             <div class="scard-row">
-              <div><div class="scard-label">Показывать очередь</div></div>
+              <div><div class="scard-label">Показывать очередь</div><div class="scard-desc">Список следующих треков прямо на экране плеера</div></div>
               <button class="dot-switch on" id="sw-show-queue"></button>
             </div>
-            <div class="scard-row">
+            <div class="scard-row is-dep" data-dep-of="showQueue">
               <div><div class="scard-label">Расположение очереди</div></div>
               <div class="seg-grid" id="player-queue-layout-grid">
                 <button class="seg-btn active" data-qlayout="bottom">Снизу</button>
@@ -1166,19 +1180,23 @@
                 <button class="seg-btn" data-qlayout="right">Справа</button>
               </div>
             </div>
-            <div class="scard-row">
+            <div class="scard-row is-dep" data-dep-of="showQueue">
               <div><div class="scard-label">Вид треков очереди</div></div>
               <div class="seg-grid" id="player-queue-style-grid">
                 <button class="seg-btn active" data-qstyle="normal">Обычный</button>
                 <button class="seg-btn" data-qstyle="expanded">Расширенный</button>
               </div>
             </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-fx"></span>Визуализатор звука</div>
             <div class="scard-row">
-              <div><div class="scard-label">Живой FFT-анализатор</div><div class="scard-desc">Столбики реагируют на реальный спектр звука</div></div>
+              <div><div class="scard-label">Живой FFT-анализатор</div><div class="scard-desc">Полосы и волна реагируют на реальный спектр музыки</div></div>
               <button class="dot-switch on" id="sw-visualizer"></button>
             </div>
-            <div class="scard-row">
-              <div><div class="scard-label">Расположение визуализатора</div></div>
+            <div class="scard-row is-dep" data-dep-of="fpVisualizer">
+              <div><div class="scard-label">Где показывать визуализатор</div></div>
               <div class="seg-grid" id="vis-placement-grid">
                 <button class="seg-btn" data-vplace="off">Выкл</button>
                 <button class="seg-btn active" data-vplace="strip">Полоса</button>
@@ -1186,7 +1204,7 @@
                 <button class="seg-btn" data-vplace="slider">На ползунке</button>
               </div>
             </div>
-            <div class="scard-row">
+            <div class="scard-row is-dep" data-dep-of="fpVisualizer">
               <div><div class="scard-label">Стиль визуализатора</div></div>
               <div class="seg-grid" id="vis-style-grid">
                 <button class="seg-btn active" data-vstyle="bars">Столбцы</button>
@@ -1199,7 +1217,7 @@
           </div>
 
           <div class="scard">
-            <div class="scard-label">Караоке и текст песен (также ПКМ по тексту)</div>
+            <div class="scard-head-title"><span class="ico ico-lyrics"></span>Караоке и текст песен (также ПКМ по тексту)</div>
             <div class="scard-row">
               <div><div class="scard-label">Режим синхронизации</div></div>
               <div class="seg-grid" id="set-ly-sync">
@@ -1325,12 +1343,13 @@
         <!-- 11. ОВЕРЛЕЙ -->
         <div class="spane" id="spane-overlay">
           <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-layers"></span>Виджет поверх игр и окон</div>
             <div class="scard-row">
-              <div><div class="scard-label">Оверлей поверх игр и окон</div><div class="scard-desc">Плавающий виджет текущего трека и строки караоке поверх всех окон</div></div>
+              <div><div class="scard-label">Включить оверлей</div><div class="scard-desc">Плавающий виджет текущего трека и караоке поверх всех окон</div></div>
               <button class="dot-switch" id="sw-overlay"></button>
             </div>
-            <div class="scard-row">
-              <div><div class="scard-label">Режим оверлея</div></div>
+            <div class="scard-row is-dep" data-dep-of="overlayEnabled">
+              <div><div class="scard-label">Стиль виджета</div></div>
               <div class="seg-grid" id="overlay-mode-grid">
                 <button class="seg-btn" data-ovmode="disabled">Отключен</button>
                 <button class="seg-btn active" data-ovmode="card">Карточка</button>
@@ -1339,8 +1358,8 @@
                 <button class="seg-btn" data-ovmode="fullscreen">Полноэкранный</button>
               </div>
             </div>
-            <div class="scard-row">
-              <div><div class="scard-label">Позиция на экране (9 точек)</div><div class="scard-desc">Углы, края и центр экрана</div></div>
+            <div class="scard-row is-dep" data-dep-of="overlayEnabled">
+              <div><div class="scard-label">Позиция на экране (9 точек)</div><div class="scard-desc">Выберите угол, край или центр экрана</div></div>
               <div class="overlay-pos-grid-3x3" id="overlay-pos-grid">
                 <button class="ov-pos-cell" data-ovpos="top-left" title="Сверху слева"></button>
                 <button class="ov-pos-cell" data-ovpos="top-center" title="Сверху по центру"></button>
@@ -1353,23 +1372,23 @@
                 <button class="ov-pos-cell" data-ovpos="bottom-right" title="Снизу справа"></button>
               </div>
             </div>
-            <div class="capsule-slider-row">
+            <div class="capsule-slider-row is-dep" data-dep-of="overlayEnabled">
               <div class="capsule-slider-head"><span>Размер оверлея</span><span id="val-ov-size">100%</span></div>
               <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-ov-size"></div><input type="range" id="range-ov-size" min="50" max="150" step="5" value="100" /></div>
             </div>
-            <div class="capsule-slider-row">
+            <div class="capsule-slider-row is-dep" data-dep-of="overlayEnabled">
               <div class="capsule-slider-head"><span>Прозрачность оверлея</span><span id="val-ov-opacity">88%</span></div>
               <div class="capsule-slider"><div class="capsule-slider-fill" id="fill-ov-opacity"></div><input type="range" id="range-ov-opacity" min="30" max="100" step="2" value="88" /></div>
             </div>
-            <div class="scard-row">
-              <div><div class="scard-label">Скругление оверлея</div></div>
+            <div class="scard-row is-dep" data-dep-of="overlayEnabled">
+              <div><div class="scard-label">Форма углов</div></div>
               <div class="seg-grid" id="overlay-border-grid">
                 <button class="seg-btn active" data-ovborder="default">Обычное</button>
                 <button class="seg-btn" data-ovborder="pill">Капсула</button>
               </div>
             </div>
-            <div class="scard-row">
-              <div><div class="scard-label">Появляться само</div><div class="scard-desc">Автоматически показывать оверлей при сворачивании или скрытии окна</div></div>
+            <div class="scard-row is-dep" data-dep-of="overlayEnabled">
+              <div><div class="scard-label">Появляться автоматически</div><div class="scard-desc">Показывать оверлей, когда основное окно свёрнуто</div></div>
               <button class="dot-switch" id="sw-overlay-follow"></button>
             </div>
           </div>

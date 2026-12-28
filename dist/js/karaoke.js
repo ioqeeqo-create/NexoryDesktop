@@ -65,8 +65,8 @@
         }
       }
       @keyframes lyrics-word-hold-pulse {
-        0%, 100% { transform: scale(1.015) translateY(-1.6px); }
-        50% { transform: scale(1.045) translateY(-2.4px); }
+        0%, 100% { filter: brightness(1.06); text-shadow: 0 0 12px rgba(255, 255, 255, 0.24); }
+        50% { filter: brightness(1.18); text-shadow: 0 0 20px rgba(255, 255, 255, 0.44); }
       }
       .lyric-word.lyrics-word-finish {
         animation: lyrics-word-finish 560ms cubic-bezier(0.25, 0.6, 0.3, 1) both;
@@ -605,8 +605,9 @@
       const isCur = rawP > 0 && rawP < 1;
       const isParen = Boolean(w.isParen);
 
-      // Hold-pulse attribute on sustained words (duration >= 0.5s) while active
-      if (isCur && dur >= HOLD_MIN_DURATION_SEC) {
+      // Hold-glow attribute on sustained words (duration >= 0.5s) without vertical bounce
+      const allowHoldGlow = anim === 'default' || anim === 'wave' || anim === 'bounce';
+      if (isCur && allowHoldGlow && dur >= HOLD_MIN_DURATION_SEC) {
         wObj.el.setAttribute('data-lyric-hold', 'true');
       } else {
         wObj.el.removeAttribute('data-lyric-hold');
@@ -636,9 +637,8 @@
           wObj.fill.style.webkitMaskImage = mask;
           wObj.fill.style.maskImage = mask;
         }
-        const lift = isCur ? -2.2 * Math.sin(p * Math.PI) : 0;
         const bloom = isCur ? 1 + Math.sin(p * Math.PI) * (dur >= HOLD_MIN_DURATION_SEC ? 0.16 : 0.10) : 1;
-        wObj.el.style.transform = lift ? `translateY(${lift.toFixed(2)}px)` : '';
+        wObj.el.style.transform = '';
         wObj.el.style.filter = bloom > 1.005 ? `brightness(${bloom.toFixed(3)})` : '';
         wObj.el.style.opacity = '';
       } else {
