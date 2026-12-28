@@ -385,10 +385,12 @@
     // UI Scale (exempting body.mini-mode)
     applyZoomScale();
 
-    // Custom Wallpaper & Dimming
+    // Custom Wallpaper & Dimming (supports local files, saved GIFs, and remote https:// URLs)
     const wpLayer = $('wallpaper-layer');
     if (cfg.wallpaperPath) {
-      const wUrl = await NexoryDesktop.getAssetUrl(cfg.wallpaperPath).catch(() => '');
+      const wUrl = /^https?:\/\/|^data:image\//i.test(cfg.wallpaperPath)
+        ? cfg.wallpaperPath
+        : await NexoryDesktop.getAssetUrl(cfg.wallpaperPath).catch(() => '');
       if (wUrl) {
         wpLayer.style.backgroundImage = `url("${wUrl}")`;
         wpLayer.style.setProperty('--wp-blur', `${cfg.wallpaperBlur ?? 12}px`);
@@ -2580,6 +2582,26 @@
       window.NexoryUpdater.init({ toast });
     }
 
+    if (window.NexoryDotifyPresets?.init) {
+      window.NexoryDotifyPresets.init({
+        getConfig: () => NexoryStore.get(),
+        patchConfig: (p) => NexoryStore.patch(p),
+        applyAppearance: () => applyAppearance(),
+        syncSettingsControls: () => {
+          syncSettingsControls();
+          window.NexorySettingsUI?.syncControls?.(NexoryStore.get(), AudioFX.getState());
+        },
+        renderLibrary: () => renderLibrary(),
+        openPlaylistDetail: (pl) => {
+          if (!pl) return;
+          closeModal('modal-pl-name');
+          st.detail = { type: 'playlist', id: pl.id, title: pl.name, tracks: pl.tracks || [] };
+          switchView('library');
+        },
+        toast,
+      });
+    }
+
     if (window.NexoryKaraoke?.init) {
       window.NexoryKaraoke.init({
         onSeekSec: (sec) => {
@@ -3529,12 +3551,18 @@
       toast('Бэкап экспортирован');
     };
 
-    // Native Drag & Drop audio files/folders
+    // Native Drag & Drop (.dotifypreset, .dotifyplaylist, audio files/folders)
     NexoryDesktop.onFilesDropped(async (paths) => {
       if (!paths?.length) return;
+      let audioPaths = paths;
+      if (window.NexoryDotifyPresets?.importFilePaths) {
+        const res = await window.NexoryDotifyPresets.importFilePaths(paths);
+        audioPaths = res.remaining || [];
+        if (!audioPaths.length) return;
+      }
       toast('Сканируем аудиофайлы...');
       try {
-        const added = await NexoryDesktop.scanLocalPaths(paths);
+        const added = await NexoryDesktop.scanLocalPaths(audioPaths);
         await NexoryStore.refreshLocalData();
         if (added?.length) {
           toast(`Добавлено локальных треков: ${added.length}`);

@@ -372,6 +372,99 @@ async fn pick_custom_file(title: String, extensions: Vec<String>) -> Result<Opti
 }
 
 #[tauri::command]
+async fn pick_custom_files(title: String, extensions: Vec<String>) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let ext_refs: Vec<&str> = extensions.iter().map(|s| s.as_str()).collect();
+        let picked = rfd::FileDialog::new()
+            .set_title(&title)
+            .add_filter(&title, &ext_refs)
+            .pick_files();
+        Ok(picked
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_text_file(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let meta = std::fs::metadata(&path).map_err(|e| format!("Файл не найден: {e}"))?;
+        if meta.len() > 64 * 1024 * 1024 {
+            return Err("Файл слишком большой (>64 МБ)".into());
+        }
+        std::fs::read_to_string(&path).map_err(|e| format!("Ошибка чтения файла: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn file_exists(path: String) -> bool {
+    std::path::Path::new(&path).is_file()
+}
+
+#[tauri::command]
+async fn save_preset_media(id: String, data_url: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        use base64::Engine as _;
+        let Some((header, b64)) = data_url.split_once(',') else {
+            return Err("Некорректный data URL".into());
+        };
+        let lower = header.to_lowercase();
+        let ext = if lower.contains("image/gif") {
+            "gif"
+        } else if lower.contains("image/png") {
+            "png"
+        } else if lower.contains("image/webp") {
+            "webp"
+        } else if lower.contains("image/avif") {
+            "avif"
+        } else {
+            "jpg"
+        };
+        let clean_b64: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(clean_b64.as_bytes())
+            .map_err(|e| format!("Ошибка base64: {e}"))?;
+        let dir = app_data_dir().join("presets");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let safe_id: String = id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .take(48)
+            .collect();
+        let fname = format!("{}.{}", if safe_id.is_empty() { "preset_media".into() } else { safe_id }, ext);
+        let out_path = dir.join(fname);
+        std::fs::write(&out_path, bytes).map_err(|e| format!("Ошибка записи медиа: {e}"))?;
+        Ok(out_path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_text_file(default_name: String, ext: String, content: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let picked = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter(&ext, &[ext.as_str()])
+            .save_file();
+        if let Some(p) = picked {
+            std::fs::write(&p, content.as_bytes()).map_err(|e| format!("Ошибка сохранения: {e}"))?;
+            Ok(Some(p.to_string_lossy().to_string()))
+        } else {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn scan_local_paths(
     state: tauri::State<'_, AppState>,
     paths: Vec<String>,
@@ -1406,6 +1499,11 @@ fn main() {
             pick_audio_files,
             pick_music_folder,
             pick_custom_file,
+            pick_custom_files,
+            read_text_file,
+            file_exists,
+            save_preset_media,
+            export_text_file,
             scan_local_paths,
             remove_local_folder,
             remove_local_track,
