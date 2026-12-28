@@ -1885,11 +1885,14 @@
 
   function syncSettingsIntuitiveState() {
     const cfg = NexoryStore.get();
+    const fx = window.AudioFX?.getState ? window.AudioFX.getState() : {};
+    const ovOn = Boolean(cfg.overlay?.enabled);
+    const cfOn = Boolean(fx.crossfade);
     const depMap = {
-      crossfade: Boolean(cfg.crossfade),
+      crossfade: cfOn,
       showQueue: cfg.showQueue !== false,
       fpVisualizer: cfg.fpVisualizer !== false,
-      overlayEnabled: Boolean(cfg.overlayEnabled),
+      overlayEnabled: ovOn,
       discordRpc: Boolean(cfg.discordRpc),
     };
     qsa('[data-dep-of]').forEach((el) => {
@@ -1913,8 +1916,8 @@
 
     const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId].filter((v) => String(v || '').trim()).length;
     setBadge('integrations', connected > 0 ? `${connected}/3` : '', connected > 0);
-    setBadge('audio', cfg.crossfade ? `${cfg.crossfadeSec || 4}с` : '', Boolean(cfg.crossfade));
-    setBadge('overlay', cfg.overlayEnabled ? 'Вкл' : '', Boolean(cfg.overlayEnabled));
+    setBadge('audio', cfOn ? `${fx.crossfadeSec || 4}с` : '', cfOn);
+    setBadge('overlay', ovOn ? 'Вкл' : '', ovOn);
     setBadge('proxy', String(cfg.proxyUrl || '').trim() ? 'Вкл' : '', Boolean(String(cfg.proxyUrl || '').trim()));
     setBadge('look', cfg.adaptcover ? 'Под трек' : '', Boolean(cfg.adaptcover));
   }
@@ -3586,7 +3589,7 @@
     $('sw-crossfade').onclick = () => {
       const fx = AudioFX.getState();
       AudioFX.setCrossfade(!fx.crossfade, fx.crossfadeSec);
-      AudioFX.save(); syncSettingsControls(); updateFxSummary();
+      AudioFX.save(); syncSettingsControls(); syncSettingsIntuitiveState(); updateFxSummary();
     };
     $('range-crossfade-sec').oninput = (e) => {
       AudioFX.setCrossfade(AudioFX.getState().crossfade, Number(e.target.value));
