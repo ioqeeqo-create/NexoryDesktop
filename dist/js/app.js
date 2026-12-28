@@ -1388,6 +1388,7 @@
     $('fp-ambient-bg').style.backgroundImage = `url("${cover}")`;
     if ($('fp-ambient-bg-2')) $('fp-ambient-bg-2').style.backgroundImage = `url("${cover}")`;
     $('fp-large-bleed').style.backgroundImage = `url("${cover}")`;
+    window.NexoryRooms?.onLocalPlaybackChanged?.();
 
     if (window.NexoryMiniPlayer?.syncTrack) {
       window.NexoryMiniPlayer.syncTrack(track);
@@ -1426,6 +1427,7 @@
     const a = activeAudio();
     if (a.paused) a.play().catch(() => {});
     else a.pause();
+    setTimeout(() => window.NexoryRooms?.onLocalPlaybackChanged?.(), 80);
   }
 
   async function nextTrack(fromEnded = false, fromCrossfade = false) {
@@ -2415,6 +2417,7 @@
     updateDockProgressUI((clamped / a.duration) * 100, clamped, a.duration);
     window.NexoryKaraoke?.syncTick?.(clamped, 0, NexoryStore.get());
     pushOverlay(true);
+    window.NexoryRooms?.onLocalPlaybackChanged?.();
   }
 
   function seekRelative(deltaSec) {
@@ -2520,6 +2523,32 @@
           }
         }, 10000);
       }
+    }
+
+    if (window.NexoryRooms?.init) {
+      window.NexoryRooms.init({
+        getConfig: () => NexoryStore.get(),
+        patchConfig: (p) => NexoryStore.patch(p),
+        getCurrentTrack: () => currentTrack(),
+        getActiveAudio: () => activeAudio(),
+        getQueue: () => st.queue || [],
+        playRemoteTrack: async (remoteTrack, seekSec, shouldPlay) => {
+          if (!remoteTrack?.id) return;
+          st.isWaveQueue = false;
+          st.queue = [remoteTrack];
+          st.queueIdx = 0;
+          st.queueContext = 'Комната';
+          await loadCurrentTrack(Boolean(shouldPlay), false, seekSec > 0.5 ? seekSec : null);
+        },
+        seekToSeconds: (sec) => seekToSeconds(sec),
+        setPlaying: (playing) => {
+          const a = activeAudio();
+          if (!a) return;
+          if (playing && a.paused) a.play().catch(() => {});
+          else if (!playing && !a.paused) a.pause();
+        },
+        toast,
+      });
     }
 
     if (window.NexoryKaraoke?.init) {
