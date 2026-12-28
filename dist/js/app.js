@@ -2409,6 +2409,8 @@
   function initModules() {
     if (window.NexoryExtras?.init) {
       window.NexoryExtras.init({
+        getConfig: () => NexoryStore.get(),
+        patchConfig: (p) => NexoryStore.patch(p),
         getCurrentTrack: () => currentTrack(),
         getActiveAudio: () => activeAudio(),
         getLyricsLines: () => {

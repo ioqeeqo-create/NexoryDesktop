@@ -4,6 +4,8 @@
 
   const STYLE_ID = 'nexory-extras-styles';
   let deps = {
+    getConfig: () => (typeof NexoryStore !== 'undefined' ? NexoryStore.get() : {}),
+    patchConfig: (p) => { if (typeof NexoryStore !== 'undefined') NexoryStore.patch(p); },
     getCurrentTrack: () => null,
     getActiveAudio: () => null,
     getLyricsLines: () => [],
@@ -700,7 +702,7 @@
   // ===== 3. PERSONAL LISTENING STATS («ИТОГИ NEXORY») =====
   function openStatsModal() {
     injectStyles();
-    const cfg = window.NexoryStore?.get ? window.NexoryStore.get() : {};
+    const cfg = deps.getConfig() || {};
     const recent = Array.isArray(cfg.recent) ? cfg.recent : [];
     const likes = Array.isArray(cfg.likes) ? cfg.likes : [];
     const playlists = Array.isArray(cfg.playlists) ? cfg.playlists : [];
@@ -838,7 +840,7 @@
 
   // ===== 4. SMART PROFILE BACKUP / RESTORE (ZERO TOKENS LEAKED) =====
   function exportBackup() {
-    const cfg = window.NexoryStore?.get ? { ...window.NexoryStore.get() } : {};
+    const cfg = { ...(deps.getConfig() || {}) };
     // Strip credentials so backup file is safe to store/share
     delete cfg.yandexToken;
     delete cfg.vkToken;
@@ -872,7 +874,7 @@
         delete cfg.vkToken;
         delete cfg.scClientId;
         delete cfg.gatewaySecret;
-        if (window.NexoryStore?.patch) window.NexoryStore.patch(cfg);
+        deps.patchConfig(cfg);
         deps.applyAppearance();
         deps.refreshAllViews();
         deps.toast('Профиль успешно восстановлен из бэкапа');
