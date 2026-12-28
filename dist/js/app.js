@@ -408,7 +408,7 @@
     const fpEl = $('full-player');
     if (fpEl) {
       fpEl.setAttribute('data-fp-mode', cfg.fpMode || 'standard');
-      fpEl.setAttribute('data-fp-bg', cfg.fpBgMode || 'blur');
+      fpEl.setAttribute('data-fp-bg', cfg.fpBgMode || 'animated');
       fpEl.setAttribute('data-fp-view', cfg.fpViewMode || 'both');
       fpEl.setAttribute('data-ly-style', cfg.lyricsTextStyle || 'blur');
       fpEl.setAttribute('data-ly-anim', cfg.lyricsAnimStyle || 'default');
@@ -1313,6 +1313,7 @@
     $('fp-title').textContent = title;
     $('fp-artist').textContent = artist;
     $('fp-ambient-bg').style.backgroundImage = `url("${cover}")`;
+    if ($('fp-ambient-bg-2')) $('fp-ambient-bg-2').style.backgroundImage = `url("${cover}")`;
     $('fp-large-bleed').style.backgroundImage = `url("${cover}")`;
 
     if (window.NexoryMiniPlayer?.syncTrack) {
@@ -2304,19 +2305,25 @@
   function setVolumeLevel(v) {
     const nv = Math.max(0, Math.min(1, Number(v) || 0));
     AudioFX.setMasterVolume(nv);
-    if (nv > 0) st.lastVolume = nv;
+    if (nv > 0.001) st.lastVolume = nv;
+    const pct = Math.round(nv * 100);
     if ($('vol-slider')) $('vol-slider').value = nv;
     if ($('np-vol-slider')) $('np-vol-slider').value = nv;
-    if ($('dock-vol-pct')) $('dock-vol-pct').textContent = `${Math.round(nv * 100)}%`;
+    if ($('fp-vol-slider')) $('fp-vol-slider').value = nv;
+    if ($('dock-vol-pct')) $('dock-vol-pct').textContent = `${pct}%`;
+    if ($('fp-vol-pct')) $('fp-vol-pct').textContent = `${pct}%`;
+    if ($('fp-vol-pill-fill')) $('fp-vol-pill-fill').style.width = `${pct}%`;
     const vCls = `ico ico-sm ${nv <= 0.001 ? 'ico-volume-mute' : 'ico-volume'}`;
     if ($('dock-vol-ico')) $('dock-vol-ico').className = vCls;
     if ($('np-vol-ico')) $('np-vol-ico').className = vCls;
     if ($('pop-vol-ico')) $('pop-vol-ico').className = vCls;
+    if ($('fp-vol-ico')) $('fp-vol-ico').className = vCls;
     pushOverlay(false);
   }
 
   function toggleMute() {
-    setVolumeLevel(activeAudio().volume > 0 ? 0 : (st.lastVolume || 0.9));
+    const cur = typeof AudioFX.getMasterVolume === 'function' ? AudioFX.getMasterVolume() : activeAudio().volume;
+    setVolumeLevel(cur > 0.001 ? 0 : (st.lastVolume || 0.65));
   }
 
   function openFxModal() {
@@ -2358,8 +2365,8 @@
     else if (act === 'seekForwardShort') seekRelative(5);
     else if (act === 'seekBack') seekRelative(-10);
     else if (act === 'seekForward') seekRelative(10);
-    else if (act === 'volumeUp') setVolumeLevel((activeAudio().volume ?? st.lastVolume) + 0.05);
-    else if (act === 'volumeDown') setVolumeLevel((activeAudio().volume ?? st.lastVolume) - 0.05);
+    else if (act === 'volumeUp') setVolumeLevel((AudioFX.getMasterVolume?.() ?? st.lastVolume) + 0.05);
+    else if (act === 'volumeDown') setVolumeLevel((AudioFX.getMasterVolume?.() ?? st.lastVolume) - 0.05);
     else if (act === 'toggleMute') toggleMute();
     else if (act === 'toggleShuffle') toggleShuffle();
     else if (act === 'cycleRepeat') cycleRepeat();
@@ -3339,6 +3346,36 @@
       }
     });
 
+    // Full-player bottom volume bar + wheel control
+    let fpVolRevealTimer = null;
+    const revealFpVol = () => {
+      const z = $('fp-bottom-zone');
+      if (!z) return;
+      z.classList.add('vol-active');
+      clearTimeout(fpVolRevealTimer);
+      fpVolRevealTimer = setTimeout(() => z.classList.remove('vol-active'), 1400);
+    };
+    if ($('fp-vol-slider')) {
+      $('fp-vol-slider').oninput = (e) => { setVolumeLevel(e.target.value); revealFpVol(); };
+    }
+    if ($('fp-vol-mute')) $('fp-vol-mute').onclick = () => { toggleMute(); revealFpVol(); };
+    if ($('fp-bottom-zone')) {
+      $('fp-bottom-zone').addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const cur = typeof AudioFX.getMasterVolume === 'function' ? AudioFX.getMasterVolume() : 0.65;
+        const step = e.deltaY < 0 ? 0.05 : -0.05;
+        setVolumeLevel(cur + step);
+        revealFpVol();
+      }, { passive: false });
+    }
+    if ($('btn-dock-vol')) {
+      $('btn-dock-vol').addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const cur = typeof AudioFX.getMasterVolume === 'function' ? AudioFX.getMasterVolume() : 0.65;
+        setVolumeLevel(cur + (e.deltaY < 0 ? 0.05 : -0.05));
+      }, { passive: false });
+    }
+
     // Playback Controls (Dock + Main Player + Full Player)
     for (const id of ['btn-play', 'np-btn-play', 'fp-btn-play']) $(id).onclick = togglePlayPause;
     for (const id of ['btn-next', 'np-btn-next', 'fp-btn-next']) $(id).onclick = () => nextTrack(false);
@@ -3372,7 +3409,7 @@
     const onVolWheel = (e) => {
       e.preventDefault();
       const step = e.deltaY < 0 ? 0.05 : -0.05;
-      setVolumeLevel((activeAudio().volume ?? st.lastVolume) + step);
+      setVolumeLevel((AudioFX.getMasterVolume?.() ?? st.lastVolume) + step);
     };
     $('btn-mute').addEventListener('wheel', onVolWheel, { passive: false });
     $('dock-vol-popover').addEventListener('wheel', onVolWheel, { passive: false });

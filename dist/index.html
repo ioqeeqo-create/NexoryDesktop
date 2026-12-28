@@ -475,12 +475,21 @@
   <div id="dock-seek-tooltip">0:00</div>
 
   <!-- 1:1 FULL-SCREEN PLAYER + PROGRESSIVE BLUR KARAOKE -->
-  <section class="full-player paused" id="full-player" data-fp-mode="standard">
+  <section class="full-player paused" id="full-player" data-fp-mode="standard" data-fp-bg="animated">
     <div class="fp-ambient-bg" id="fp-ambient-bg"></div>
+    <div class="fp-ambient-bg-2" id="fp-ambient-bg-2"></div>
     <div class="fp-ambient-vignette"></div>
     <div class="fp-large-bleed" id="fp-large-bleed"></div>
 
     <div class="fp-top-bar" data-tauri-drag-region>
+      <div class="fp-top-tools">
+        <button class="fp-tool-btn" id="btn-fp-mode" title="Режим обложки">Стандартный</button>
+        <button class="fp-tool-btn" id="btn-fp-bg" title="Режим фона">Фон: Анимированный</button>
+        <button class="fp-tool-btn" id="btn-fp-lyrics" title="Текст песни (Ctrl+L)">T Текст</button>
+        <button class="fp-tool-btn" id="btn-fp-fx" title="AudioFX и эквалайзер (E)"><span class="ico ico-xs ico-tuning"></span>FX</button>
+        <button class="fp-tool-btn" id="btn-fp-cache" title="Сохранить в офлайн-кэш"><span class="ico ico-xs ico-download"></span>Кэш</button>
+        <button class="fp-tool-btn" id="btn-fp-queue" title="Очередь треков (Ctrl+Q)">Очередь</button>
+      </div>
       <button class="fp-close-btn" id="btn-fp-close" title="Свернуть плеер (Esc)">
         <span class="ico ico-down"></span>
       </button>
@@ -551,17 +560,18 @@
       </aside>
     </div>
 
-    <!-- Bottom Hover Indicator + Clean Floating Toolbar -->
-    <div class="fp-bottom-zone" id="fp-bottom-zone">
-      <div class="fp-bottom-tools">
-        <button class="fp-tool-btn" id="btn-fp-mode">Стандартный</button>
-        <button class="fp-tool-btn" id="btn-fp-bg">Фон: Размытие</button>
-        <button class="fp-tool-btn" id="btn-fp-lyrics">T Текст</button>
-        <button class="fp-tool-btn" id="btn-fp-fx"><span class="ico ico-xs ico-tuning"></span>FX</button>
-        <button class="fp-tool-btn" id="btn-fp-cache"><span class="ico ico-xs ico-download"></span>Кэш</button>
-        <button class="fp-tool-btn" id="btn-fp-queue">Очередь</button>
+    <!-- Bottom Volume Bar (1:1 Dotify: sleek volume line that expands into volume slider on hover/wheel) -->
+    <div class="fp-bottom-zone" id="fp-bottom-zone" title="Громкость (крутите колёсико или тяните)">
+      <div class="fp-vol-dock" id="fp-vol-dock">
+        <button class="icon-action" id="fp-vol-mute" title="Отключить звук" style="width:26px;height:26px;color:#fff">
+          <span class="ico ico-sm ico-volume" id="fp-vol-ico"></span>
+        </button>
+        <input class="vol-slider fp-vol-slider" id="fp-vol-slider" type="range" min="0" max="1" step="0.01" value="0.65" />
+        <span class="fp-vol-pct" id="fp-vol-pct">65%</span>
       </div>
-      <div class="fp-bottom-pill"></div>
+      <div class="fp-bottom-pill" id="fp-bottom-pill">
+        <div class="fp-bottom-pill-fill" id="fp-vol-pill-fill" style="width:65%"></div>
+      </div>
     </div>
   </section>
 

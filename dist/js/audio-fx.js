@@ -47,8 +47,13 @@ const AudioFX = (() => {
   let panPhase = 0;
   let fadeTimer = null;
   let fadeGen = 0;
-  let masterVol = 0.9;
+  let masterVol = 0.65;
   let isDucked = false;
+
+  function perceptualGain(v) {
+    const u = clamp(v, 0, 1);
+    return u <= 0.001 ? 0 : Math.pow(u, 2.5);
+  }
 
   let state = {
     speedMode: 'default', // slow | default | speed | custom
@@ -213,7 +218,7 @@ const AudioFX = (() => {
       bus.gain.value = 1.0;
 
       decks = [deckA, deckB].filter(Boolean).map((el, i) => {
-        el.volume = masterVol;
+        el.volume = perceptualGain(masterVol);
         const source = ctx.createMediaElementSource(el);
         const gain = ctx.createGain();
         gain.gain.value = i === 0 ? 1.0 : 0.0;
@@ -309,11 +314,16 @@ const AudioFX = (() => {
 
   function setMasterVolume(v) {
     masterVol = clamp(v, 0, 1);
+    const actual = perceptualGain(masterVol);
     for (const d of decks) {
-      d.el.volume = masterVol;
+      d.el.volume = actual;
     }
     const primary = document.getElementById('audio');
-    if (primary) primary.volume = masterVol;
+    if (primary) primary.volume = actual;
+  }
+
+  function getMasterVolume() {
+    return masterVol;
   }
 
   function applySpeed(el) {
@@ -894,6 +904,7 @@ const AudioFX = (() => {
     getActiveDeck,
     getInactiveDeck,
     setMasterVolume,
+    getMasterVolume,
     crossfadeTo,
     preloadStandby,
     resetStandbyDeck,
