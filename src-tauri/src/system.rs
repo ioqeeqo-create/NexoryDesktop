@@ -233,7 +233,7 @@ fn compute_overlay_geometry(
         (0.0, 0.0, 1920.0, 0.0, 0.0, 1920.0, 1032.0)
     };
 
-    let pad_win = if mode == "fullscreen" { 0.0 } else { 20.0 };
+    let pad_win = if mode == "fullscreen" { 0.0 } else { (24.0 * scale).round() };
     let (w, h) = match mode {
         "island" => {
             let (bw, bh) = if expanded { (324.0, 140.0) } else { (254.0, 52.0) };
