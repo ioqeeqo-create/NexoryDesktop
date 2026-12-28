@@ -5,3 +5,5 @@ release-assets/
 *.log
 .DS_Store
 Thumbs.db
+
+src-tauri/target-rel/

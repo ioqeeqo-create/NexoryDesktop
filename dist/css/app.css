@@ -368,7 +368,17 @@ img { display: block; max-width: 100%; }
 .win-btn svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 1.65; fill: none; }
 
 /* macOS traffic lights variant */
+:root[data-tabs-pos="top"] .win-controls {
+  top: 11px;
+  right: 12px;
+}
+:root[data-tabs-pos="top"][data-tabs-style="floating"] .win-controls {
+  top: 21px;
+  right: 20px;
+}
 :root[data-win-buttons="macos"] .win-controls { gap: 7px; right: 16px; top: 12px; }
+:root[data-tabs-pos="top"][data-win-buttons="macos"] .win-controls { top: 18px; right: 16px; }
+:root[data-tabs-pos="top"][data-tabs-style="floating"][data-win-buttons="macos"] .win-controls { top: 28px; right: 24px; }
 :root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn) { width: 12px; height: 12px; border-radius: 999px; }
 :root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn) svg { display: none; }
 :root[data-win-buttons="macos"] #win-pin-btn { width: 20px; height: 20px; border-radius: 999px; margin-right: 4px; }
@@ -414,12 +424,51 @@ img { display: block; max-width: 100%; }
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(var(--shell-blur));
 }
+:root[data-tabs-pos="right"][data-tabs-style="floating"] .icon-rail {
+  margin: 12px 10px 12px 0;
+}
 :root[data-tabs-pos="top"] .icon-rail,
 :root[data-tabs-pos="bottom"] .icon-rail {
   width: 100%;
-  height: 54px;
+  height: 48px;
   flex-direction: row;
-  padding: 0 144px 0 16px;
+  padding: 0 142px 0 14px;
+}
+:root[data-tabs-pos="bottom"] .icon-rail {
+  padding: 0 16px;
+}
+:root[data-tabs-pos="top"][data-tabs-style="floating"] .icon-rail {
+  width: calc(100% - 20px);
+  height: 48px;
+  margin: 10px 10px 4px 10px;
+  padding: 0 138px 0 12px;
+  border-radius: 16px;
+}
+:root[data-tabs-pos="bottom"][data-tabs-style="floating"] .icon-rail {
+  width: calc(100% - 20px);
+  height: 48px;
+  margin: 4px 10px 10px 10px;
+  padding: 0 14px;
+  border-radius: 16px;
+}
+:root[data-tabs-pos="top"] .win-drag-strip {
+  left: 0;
+  height: 48px;
+}
+:root[data-tabs-pos="top"][data-tabs-style="full"] .icon-rail,
+:root[data-tabs-pos="bottom"][data-tabs-style="full"] .icon-rail,
+:root[data-tabs-pos="bottom_full"][data-tabs-style="full"] .icon-rail {
+  width: 100%;
+  border-right: none;
+  border-left: none;
+  align-items: center;
+}
+:root[data-tabs-pos="top"][data-tabs-style="full"] .rail-btn,
+:root[data-tabs-pos="bottom"][data-tabs-style="full"] .rail-btn,
+:root[data-tabs-pos="bottom_full"][data-tabs-style="full"] .rail-btn,
+:root[data-tabs-pos="floating"][data-tabs-style="full"] .rail-btn {
+  width: auto;
+  padding: 0 12px;
 }
 :root[data-tabs-pos="bottom_full"] .icon-rail {
   width: 100%;
