@@ -669,7 +669,52 @@ const NexoryApi = (() => {
       return { url: `https://${host}/get-mp3/${sign}/${ts}${p}`, headers: {} };
     },
 
-    async waveFetch() {
+    _waveSession: {
+      id: null,
+      batchId: null,
+      settingsSig: '',
+      queueIds: [],
+      seenOrder: [],
+    },
+
+    _rememberWaveId(id) {
+      const clean = String(id || '').split(':')[0];
+      if (!clean) return;
+      const ws = yandex._waveSession;
+      if (!ws.queueIds.includes(clean)) ws.queueIds.push(clean);
+      if (ws.queueIds.length > 60) ws.queueIds = ws.queueIds.slice(-60);
+      const idx = ws.seenOrder.indexOf(clean);
+      if (idx >= 0) ws.seenOrder.splice(idx, 1);
+      ws.seenOrder.push(clean);
+      if (ws.seenOrder.length > 160) ws.seenOrder = ws.seenOrder.slice(-160);
+    },
+
+    async waveFeedback(type, trackId = null, totalPlayedSeconds = 0) {
+      try {
+        const ws = yandex._waveSession;
+        if (!ws.id) return;
+        const oauth = cleanYm(NexoryStore.get().yandexToken);
+        if (!oauth) return;
+        const payload = {
+          event: {
+            type,
+            timestamp: new Date().toISOString(),
+          },
+          batchId: ws.batchId || undefined,
+        };
+        if (trackId) payload.event.trackId = String(trackId).split(':')[0];
+        if (totalPlayedSeconds > 0) payload.event.totalPlayedSeconds = Number(totalPlayedSeconds.toFixed(1));
+        await req({
+          url: `${YM}/rotor/session/${encodeURIComponent(ws.id)}/feedback`,
+          method: 'POST',
+          headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          timeoutMs: 6000,
+        }).catch(() => null);
+      } catch {}
+    },
+
+    async waveFetch(opts = {}) {
       const c = NexoryStore.get();
       const oauth = cleanYm(c.yandexToken);
       if (!oauth) throw new Error('Подключи Яндекс Музыку в настройках');
@@ -694,29 +739,15 @@ const NexoryApi = (() => {
       const cfg = moodMap[c.waveMood] || moodMap.default;
       const div = c.waveDiversity && c.waveDiversity !== 'default' ? c.waveDiversity : cfg.div;
       const lang = c.waveLanguage || 'any';
-      const seeds = ['user:onyourwave'];
-      if (cfg.mood !== 'all') seeds.push(`mood:${cfg.mood}`);
-      if (lang === 'russian') seeds.push('language:russian');
-      else if (lang === 'not-russian') seeds.push('language:not-russian');
-      const body = {
-        seeds,
-        includeTracksInResponse: true,
-        includeWaveModel: true,
-        interactive: true,
-        waveSettings: {
-          moodEnergy: cfg.mood,
-          diversity: div,
-          language: lang,
-        },
-      };
-      const r = await req({
-        url: `${YM}/rotor/session/new`,
-        method: 'POST',
-        headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const seq = r.json?.result?.sequence || [];
-      const tracks = seq.map((it) => it.track).filter(Boolean).map((t) => ({
+      const sig = `${cfg.mood}|${div}|${lang}`;
+      const ws = yandex._waveSession;
+      const continueSession = Boolean(opts && opts.continueSession);
+      const excludeSet = new Set([
+        ...ws.seenOrder,
+        ...((opts && Array.isArray(opts.excludeIds)) ? opts.excludeIds.map((x) => String(x || '').split(':')[0]) : []),
+      ]);
+
+      const mapSeq = (seq) => (seq || []).map((it) => it.track || it).filter((t) => t && t.id).map((t) => ({
         id: String(t.id).split(':')[0],
         source: 'yandex',
         title: t.title || 'Без названия',
@@ -725,7 +756,85 @@ const NexoryApi = (() => {
         cover: ymCover(t),
         durationMs: t.durationMs || 0,
       }));
-      return yandex.enrichCovers(oauth, tracks);
+
+      const createSession = async () => {
+        const seeds = ['user:onyourwave'];
+        if (cfg.mood !== 'all') seeds.push(`mood:${cfg.mood}`);
+        if (lang === 'russian') seeds.push('language:russian');
+        else if (lang === 'not-russian') seeds.push('language:not-russian');
+        const body = {
+          seeds,
+          includeTracksInResponse: true,
+          includeWaveModel: true,
+          interactive: true,
+          waveSettings: {
+            moodEnergy: cfg.mood,
+            diversity: div,
+            language: lang,
+          },
+        };
+        const r = await req({
+          url: `${YM}/rotor/session/new`,
+          method: 'POST',
+          headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const res = r.json?.result || {};
+        ws.id = res.radioSessionId || res.sessionId || null;
+        ws.batchId = res.batchId || null;
+        ws.settingsSig = sig;
+        ws.queueIds = [];
+        return mapSeq(res.sequence);
+      };
+
+      const fetchNextFromSession = async () => {
+        if (!ws.id) return [];
+        const r = await req({
+          url: `${YM}/rotor/session/${encodeURIComponent(ws.id)}/tracks`,
+          method: 'POST',
+          headers: { ...ymHeaders(oauth), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ queue: ws.queueIds.slice(-30) }),
+          timeoutMs: 12000,
+        }).catch(() => null);
+        const res = r?.json?.result || {};
+        if (res.batchId) ws.batchId = res.batchId;
+        return mapSeq(res.sequence);
+      };
+
+      let rawTracks = [];
+      if (continueSession && ws.id && ws.settingsSig === sig) {
+        rawTracks = await fetchNextFromSession();
+      }
+      if (!rawTracks.length) {
+        rawTracks = await createSession();
+      }
+
+      const collected = [];
+      const localSeen = new Set();
+      const acceptBatch = (batch) => {
+        for (const t of batch) {
+          if (!t?.id) continue;
+          // Always inform Yandex queue about returned IDs so next batch advances
+          if (!ws.queueIds.includes(t.id)) ws.queueIds.push(t.id);
+          if (localSeen.has(t.id) || excludeSet.has(t.id)) continue;
+          localSeen.add(t.id);
+          collected.push(t);
+        }
+      };
+
+      acceptBatch(rawTracks);
+
+      // If Yandex returned mostly duplicates, pull up to 2 more batches from the same session
+      for (let attempt = 0; attempt < 2 && collected.length < 4 && ws.id; attempt++) {
+        const extra = await fetchNextFromSession();
+        if (!extra.length) break;
+        acceptBatch(extra);
+      }
+
+      // Final fallback: if everything was already seen (e.g. narrow mood), still return non-duplicate within batch
+      const finalTracks = collected.length ? collected : rawTracks.filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i);
+      finalTracks.forEach((t) => yandex._rememberWaveId(t.id));
+      return yandex.enrichCovers(oauth, finalTracks);
     },
 
     async fetchNewReleases() {
@@ -1395,7 +1504,8 @@ const NexoryApi = (() => {
     search,
     resolveDirectUrl,
     resolvePlayableUrl,
-    waveFetch: () => yandex.waveFetch(),
+    waveFetch: (opts) => yandex.waveFetch(opts),
+    waveFeedback: (...a) => yandex.waveFeedback(...a),
     fetchYmNewReleases,
     fetchYmCharts,
     fetchWaveByTrack,

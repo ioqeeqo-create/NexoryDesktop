@@ -570,8 +570,11 @@
     if (st.waveEngine) st.waveEngine.setScattered(true);
     $('wave-play-label').textContent = 'Загрузка...';
     try {
-      const tracks = filterNonDisliked(await NexoryApi.waveFetch());
+      const recentIds = (NexoryStore.get().recent || []).slice(0, 20).map((t) => t.id);
+      const excludeIds = [...st.queue.map((t) => t.id), ...recentIds];
+      const tracks = filterNonDisliked(await NexoryApi.waveFetch({ continueSession: false, excludeIds }));
       if (!tracks.length) throw new Error('Волна не вернула треки');
+      NexoryApi.waveFeedback?.('radioStarted');
       st.waveTracks = tracks;
       st.isWaveQueue = true;
       st.queueContext = `Моя волна · ${(DotifyWaveEngine.MOODS.find((m) => m.id === NexoryStore.get().waveMood) || {}).label || 'Мой вкус'}`;
@@ -1160,6 +1163,27 @@
     updateNowPlayingUI(track);
     updateNextTrackPreview();
     recordRecent(track);
+    if (st.isWaveQueue && track.id) {
+      NexoryApi.waveFeedback?.('trackStarted', track.id);
+      if (st.queue.length - st.queueIdx <= 3 && !st.wavePrefetching) {
+        st.wavePrefetching = true;
+        const existingIds = new Set(st.queue.map((t) => String(t.id)));
+        const recentIds = (NexoryStore.get().recent || []).slice(0, 25).map((t) => t.id);
+        NexoryApi.waveFetch({ continueSession: true, excludeIds: [...existingIds, ...recentIds] })
+          .then((rawMore) => {
+            if (!st.isWaveQueue) return;
+            const curIds = new Set(st.queue.map((t) => String(t.id)));
+            const fresh = filterNonDisliked(rawMore).filter((t) => !curIds.has(String(t.id)));
+            if (fresh.length) {
+              st.queue.push(...fresh);
+              renderQueue();
+              updateNextTrackPreview();
+            }
+          })
+          .catch(() => {})
+          .finally(() => { st.wavePrefetching = false; });
+      }
+    }
     if (st.lyricsOpen || NexoryStore.get().overlay?.enabled) loadLyricsForCurrent();
 
     try {
@@ -1364,11 +1388,26 @@
         nextIdx = st.queueIdx + 1;
       }
 
+      const prevTr = currentTrack();
+      if (st.isWaveQueue && prevTr?.id) {
+        const aCur = activeAudio();
+        const played = aCur?.currentTime || 0;
+        const dur = aCur?.duration || 0;
+        const ev = (fromEnded || fromCrossfade || (dur > 0 && played >= dur * 0.75)) ? 'trackFinished' : 'skip';
+        NexoryApi.waveFeedback?.(ev, prevTr.id, played);
+      }
+
       if (nextIdx >= st.queue.length) {
         if (st.isWaveQueue) {
           st.loadingTrack = true;
           try {
-            const more = filterNonDisliked(await NexoryApi.waveFetch());
+            const existingIds = new Set(st.queue.map((t) => String(t.id)));
+            const recentIds = (NexoryStore.get().recent || []).slice(0, 25).map((t) => t.id);
+            const rawMore = filterNonDisliked(await NexoryApi.waveFetch({
+              continueSession: true,
+              excludeIds: [...existingIds, ...recentIds],
+            }));
+            const more = rawMore.filter((t) => !existingIds.has(String(t.id)));
             if (st.nextGen !== myGen) return;
             if (more.length > 0) {
               st.queue.push(...more);
@@ -1382,7 +1421,9 @@
         } else if (cfg.queueSimilar && st.repeat !== 'all' && currentTrack()) {
           st.loadingTrack = true;
           try {
-            const sim = filterNonDisliked(await NexoryApi.fetchWaveByTrack(currentTrack()));
+            const existingIds = new Set(st.queue.map((t) => String(t.id)));
+            const rawSim = filterNonDisliked(await NexoryApi.fetchWaveByTrack(currentTrack()));
+            const sim = rawSim.filter((t) => !existingIds.has(String(t.id)));
             if (st.nextGen !== myGen) return;
             if (sim.length > 0) {
               st.queue.push(...sim);
