@@ -853,7 +853,10 @@
         <div class="spane" id="spane-integrations">
           <div class="scard">
             <div class="scard-row">
-              <div><div class="scard-label">Discord Rich Presence</div><div class="scard-desc">Показывает текущий трек, обложку и полосу прогресса в профиле Discord</div></div>
+              <div class="int-brand-row">
+                <div class="int-logo-box discord"><img src="assets/images/source-discord.svg" alt="Discord" /></div>
+                <div><div class="scard-label">Discord Rich Presence</div><div class="scard-desc">Показывает текущий трек, обложку и полосу прогресса в профиле Discord</div></div>
+              </div>
               <button class="dot-switch" id="sw-discord"></button>
             </div>
             <div class="field-row">
@@ -864,19 +867,31 @@
 
           <div class="scard">
             <div class="scard-row">
-              <div><div class="scard-label">Яндекс Музыка</div><div class="scard-desc">Поиск, альбомы, исполнители, Моя волна и доступные потоки</div></div>
+              <div class="int-brand-row">
+                <div class="int-logo-box yandex"><img src="assets/images/source-yandex-music.png" alt="Яндекс Музыка" /></div>
+                <div><div class="scard-label">Яндекс Музыка</div><div class="scard-desc">Поиск, альбомы, исполнители, Моя волна и синхронизированные тексты</div></div>
+              </div>
               <span class="status-pill" id="ym-status-pill">Не подключено</span>
             </div>
             <div class="field-row">
-              <input class="text-input" id="inp-ym-token" type="password" placeholder="OAuth-токен (y0_AgAAA...)" />
-              <button class="btn-secondary" id="btn-check-ym">Проверить</button>
+              <button class="btn-yandex-login" id="btn-ym-oauth-login" type="button">
+                <img src="assets/images/source-yandex-music.png" alt="" />
+                <span>Войти через Яндекс</span>
+              </button>
               <button class="btn-secondary btn-danger" id="btn-disc-ym">Отключить</button>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-ym-token" type="password" placeholder="Или вставьте OAuth-токен вручную (y0_AgAAA...)" />
+              <button class="btn-secondary" id="btn-check-ym">Проверить</button>
             </div>
           </div>
 
           <div class="scard">
             <div class="scard-row">
-              <div><div class="scard-label">VK Музыка</div><div class="scard-desc">Поиск и доступные пользователю треки/плейлисты</div></div>
+              <div class="int-brand-row">
+                <div class="int-logo-box vk"><img src="assets/images/source-vk.png" alt="VK Музыка" /></div>
+                <div><div class="scard-label">VK Музыка</div><div class="scard-desc">Поиск и доступные пользователю треки/плейлисты</div></div>
+              </div>
               <span class="status-pill" id="vk-status-pill">Не подключено</span>
             </div>
             <div class="field-row">
@@ -888,7 +903,10 @@
 
           <div class="scard">
             <div class="scard-row">
-              <div><div class="scard-label">SoundCloud</div><div class="scard-desc">Публичный API v2 через Client ID</div></div>
+              <div class="int-brand-row">
+                <div class="int-logo-box sc"><img src="assets/images/source-soundcloud.png" alt="SoundCloud" /></div>
+                <div><div class="scard-label">SoundCloud</div><div class="scard-desc">Публичный API v2 через Client ID</div></div>
+              </div>
               <span class="status-pill" id="sc-status-pill">Не подключено</span>
             </div>
             <div class="field-row">

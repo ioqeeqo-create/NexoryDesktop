@@ -3838,6 +3838,35 @@
       NexoryStore.patch({ discordClientId: $('inp-discord-id').value.trim() });
       syncDiscord(true);
     };
+    if ($('btn-ym-oauth-login')) {
+      $('btn-ym-oauth-login').onclick = async () => {
+        try {
+          toast('Открываем окно входа Яндекс...');
+          await NexoryDesktop.yandexOAuthLogin();
+        } catch (e) {
+          toast(`Ошибка входа Яндекс: ${e.message || e}`);
+        }
+      };
+    }
+    if (typeof NexoryDesktop.onYandexOAuthToken === 'function') {
+      NexoryDesktop.onYandexOAuthToken(async (token) => {
+        const tok = String(token || '').trim();
+        if (!tok) return;
+        if ($('inp-ym-token')) $('inp-ym-token').value = tok;
+        try {
+          const user = await NexoryApi.yandex.validate(tok);
+          NexoryStore.patch({ yandexToken: tok, yandexUser: user });
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`Яндекс Музыка подключена: ${user}`);
+          prefetchHomeData();
+        } catch (e) {
+          NexoryStore.patch({ yandexToken: tok });
+          syncSettingsControls();
+          toast(`Токен получен, но проверка не прошла: ${e.message || e}`);
+        }
+      });
+    }
     $('btn-check-ym').onclick = async () => {
       const tok = $('inp-ym-token').value.trim();
       try {

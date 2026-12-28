@@ -85,6 +85,7 @@ window.NexoryDesktop = (() => {
       value: value != null && Number.isFinite(Number(value)) ? Number(value) : null,
     }),
     overlayUpdate: (payload) => invoke('overlay_update', { payload }),
+    yandexOAuthLogin: () => invoke('yandex_oauth_login'),
 
     // Events
     onMediaKey: (cb) => listen('media-key', cb),
@@ -92,5 +93,6 @@ window.NexoryDesktop = (() => {
     onOverlayAction: (cb) => listen('overlay-action', cb),
     onAlwaysOnTop: (cb) => listen('always-on-top', cb),
     onFilesDropped: (cb) => listen('files-dropped', cb),
+    onYandexOAuthToken: (cb) => listen('yandex-oauth-token', cb),
   };
 })();

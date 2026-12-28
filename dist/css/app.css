@@ -259,6 +259,54 @@ img { display: block; max-width: 100%; }
 .ico-chart { -webkit-mask-image: url('../assets/icons/chart-2-linear.svg'); mask-image: url('../assets/icons/chart-2-linear.svg'); }
 .ico-share { -webkit-mask-image: url('../assets/icons/share-linear.svg'); mask-image: url('../assets/icons/share-linear.svg'); }
 .ico-upload { -webkit-mask-image: url('../assets/icons/upload-minimalistic-linear.svg'); mask-image: url('../assets/icons/upload-minimalistic-linear.svg'); }
+.ico-users { -webkit-mask-image: url('../assets/icons/users-group-rounded-linear.svg'); mask-image: url('../assets/icons/users-group-rounded-linear.svg'); }
+.ico-users-bold { -webkit-mask-image: url('../assets/icons/users-group-rounded-bold.svg'); mask-image: url('../assets/icons/users-group-rounded-bold.svg'); }
+
+/* Integration Service Logos + One-Click Yandex OAuth Button */
+.int-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.int-logo-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background: hsl(var(--secondary));
+}
+.int-logo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.int-logo-box.discord { background: #5865F2; padding: 8px; }
+.int-logo-box.discord img { object-fit: contain; }
+.int-logo-box.yandex { background: #141418; }
+.int-logo-box.vk { background: #0077FF; }
+.int-logo-box.sc { background: #FF5500; }
+
+.btn-yandex-login {
+  flex: 1;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #FFCC00, #FFB000);
+  color: #111111;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  box-shadow: 0 6px 20px rgba(255, 204, 0, .24);
+  transition: transform .13s ease, filter .15s ease;
+}
+.btn-yandex-login:hover { filter: brightness(1.06); transform: translateY(-1px); }
+.btn-yandex-login:active { transform: translateY(0); }
+.btn-yandex-login img { width: 20px; height: 20px; border-radius: 5px; }
 .ico-play-circle { -webkit-mask-image: url('../assets/icons/play-circle-linear.svg'); mask-image: url('../assets/icons/play-circle-linear.svg'); }
 .ico-layers { -webkit-mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); }
 .ico-pen { -webkit-mask-image: url('../assets/icons/pen-new-square-linear.svg'); mask-image: url('../assets/icons/pen-new-square-linear.svg'); }

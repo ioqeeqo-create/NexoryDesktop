@@ -727,6 +727,70 @@ fn overlay_update(app: tauri::AppHandle, payload: serde_json::Value) {
     let _ = app.emit_to("overlay", "overlay-data", payload);
 }
 
+#[tauri::command]
+fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("yandex-auth") {
+        let _ = existing.close();
+    }
+    let auth_url = "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let extract_token = |u: &tauri::Url| -> Option<String> {
+        let mut sources: Vec<&str> = Vec::new();
+        if let Some(f) = u.fragment() {
+            sources.push(f);
+        }
+        if let Some(q) = u.query() {
+            sources.push(q);
+        }
+        for s in sources {
+            for pair in s.split('&') {
+                if let Some(val) = pair.strip_prefix("access_token=") {
+                    let clean = val.trim().to_string();
+                    if clean.len() > 10 {
+                        return Some(clean);
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let app_nav = app.clone();
+    let app_load = app.clone();
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        "yandex-auth",
+        tauri::WebviewUrl::External(auth_url),
+    )
+    .title("Вход в Яндекс Музыку")
+    .inner_size(460.0, 680.0)
+    .center()
+    .resizable(true)
+    .on_navigation(move |nav_url| {
+        if let Some(tok) = extract_token(nav_url) {
+            let _ = app_nav.emit_to("main", "yandex-oauth-token", tok);
+            if let Some(w) = app_nav.get_webview_window("yandex-auth") {
+                let _ = w.close();
+            }
+            return false;
+        }
+        true
+    })
+    .on_page_load(move |window, payload| {
+        if let Some(tok) = extract_token(payload.url()) {
+            let _ = app_load.emit_to("main", "yandex-oauth-token", tok);
+            let _ = window.close();
+        }
+    })
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = win.set_focus();
+    Ok(())
+}
+
 fn app_data_dir() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
         return PathBuf::from(appdata).join("Nexory");
@@ -902,7 +966,8 @@ fn main() {
             set_overlay,
             set_overlay_expanded,
             overlay_action,
-            overlay_update
+            overlay_update,
+            yandex_oauth_login
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nexory");
