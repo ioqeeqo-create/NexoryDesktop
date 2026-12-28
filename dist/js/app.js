@@ -2407,6 +2407,39 @@
 
   // ===== INITIALIZE EXTRACTED MODULES =====
   function initModules() {
+    if (window.NexoryExtras?.init) {
+      window.NexoryExtras.init({
+        getCurrentTrack: () => currentTrack(),
+        getActiveAudio: () => activeAudio(),
+        getLyricsLines: () => {
+          const nodes = Array.from(document.querySelectorAll('#fp-lyrics-box .lyric-line'));
+          if (nodes.length) {
+            return nodes.map((n) => (n.dataset.ltext || n.textContent || '').trim()).filter(Boolean);
+          }
+          const plain = document.querySelector('#fp-lyrics-box .lyrics-plain')?.textContent || '';
+          return plain.split('\n').map((s) => s.trim()).filter(Boolean);
+        },
+        playQueue: (tracks, idx, isWave, ctx) => playQueue(tracks, idx, isWave, ctx),
+        toast,
+        applyAppearance,
+        refreshAllViews: () => {
+          renderHomeRecent();
+          renderLibrary();
+          loadSettingsInputs();
+        },
+      });
+      if (!st._listenTimerBound) {
+        st._listenTimerBound = true;
+        setInterval(() => {
+          const a = activeAudio();
+          if (a && !a.paused && Number.isFinite(a.currentTime) && a.currentTime > 0) {
+            const prev = Number(NexoryStore.get().listenSeconds || 0);
+            NexoryStore.patch({ listenSeconds: prev + 10 });
+          }
+        }, 10000);
+      }
+    }
+
     if (window.NexoryKaraoke?.init) {
       window.NexoryKaraoke.init({
         onSeekSec: (sec) => {

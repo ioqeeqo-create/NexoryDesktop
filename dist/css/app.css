@@ -255,6 +255,10 @@ img { display: block; max-width: 100%; }
 .ico-keyboard { -webkit-mask-image: url('../assets/icons/keyboard-linear.svg'); mask-image: url('../assets/icons/keyboard-linear.svg'); }
 .ico-info { -webkit-mask-image: url('../assets/icons/info-circle-linear.svg'); mask-image: url('../assets/icons/info-circle-linear.svg'); }
 .ico-palette { -webkit-mask-image: url('../assets/icons/pallete-2-linear.svg'); mask-image: url('../assets/icons/pallete-2-linear.svg'); }
+.ico-moon { -webkit-mask-image: url('../assets/icons/moon-linear.svg'); mask-image: url('../assets/icons/moon-linear.svg'); }
+.ico-chart { -webkit-mask-image: url('../assets/icons/chart-2-linear.svg'); mask-image: url('../assets/icons/chart-2-linear.svg'); }
+.ico-share { -webkit-mask-image: url('../assets/icons/share-linear.svg'); mask-image: url('../assets/icons/share-linear.svg'); }
+.ico-upload { -webkit-mask-image: url('../assets/icons/upload-minimalistic-linear.svg'); mask-image: url('../assets/icons/upload-minimalistic-linear.svg'); }
 .ico-play-circle { -webkit-mask-image: url('../assets/icons/play-circle-linear.svg'); mask-image: url('../assets/icons/play-circle-linear.svg'); }
 .ico-layers { -webkit-mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); }
 .ico-pen { -webkit-mask-image: url('../assets/icons/pen-new-square-linear.svg'); mask-image: url('../assets/icons/pen-new-square-linear.svg'); }
