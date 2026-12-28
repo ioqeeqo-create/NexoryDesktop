@@ -38,7 +38,7 @@
       libTabs: { all: 'Все', playlists: 'Плейлисты', albums: 'Альбомы', artists: 'Исполнители' },
       groups: { 'sg-app': 'Приложение', 'sg-ui': 'Интерфейс' },
       panes: {
-        general: 'Общее', audio: 'Аудио', storage: 'Хранилище', integrations: 'Интеграции',
+        general: 'Общее', optimization: 'Оптимизация', audio: 'Аудио', storage: 'Хранилище', integrations: 'Интеграции',
         proxy: 'Прокси', keybinds: 'Клавиши', about: 'О приложении', look: 'Вид',
         player: 'Плеер', miniplayer: 'Мини плеер', overlay: 'Оверлей', custom: 'Кастом',
       },
@@ -49,7 +49,7 @@
       libTabs: { all: 'All', playlists: 'Playlists', albums: 'Albums', artists: 'Artists' },
       groups: { 'sg-app': 'Application', 'sg-ui': 'Interface' },
       panes: {
-        general: 'General', audio: 'Audio', storage: 'Storage', integrations: 'Integrations',
+        general: 'General', optimization: 'Optimization', audio: 'Audio', storage: 'Storage', integrations: 'Integrations',
         proxy: 'Proxy', keybinds: 'Keybinds', about: 'About', look: 'Appearance',
         player: 'Player', miniplayer: 'Mini Player', overlay: 'Overlay', custom: 'Custom',
       },
@@ -438,7 +438,88 @@
     if (st.lyricsOpen && window.NexoryKaraoke) {
       window.NexoryKaraoke.syncTick(getSmoothTime(), 0, cfg);
     }
-    if (st.waveEngine) setTimeout(() => st.waveEngine?.resize(), 70);
+    if (st.waveEngine) setTimeout(() => { st.waveEngine?.refreshTheme?.(); st.waveEngine?.resize?.(); }, 70);
+    applyOptimizationMode();
+  }
+
+  function getOptMode(cfg = NexoryStore.get()) {
+    const m = String(cfg.optimizationMode || 'normal').toLowerCase();
+    return ['none', 'normal', 'gaming'].includes(m) ? m : 'normal';
+  }
+
+  function isAppRenderPaused(cfg = NexoryStore.get()) {
+    if (document.hidden) return true;
+    const mode = getOptMode(cfg);
+    const pauseUnfocused = cfg.optPauseUnfocused !== false;
+    if (mode === 'gaming' && !st.winFocused) return true;
+    if (mode === 'normal' && pauseUnfocused && !st.winFocused) return true;
+    if (cfg.resourceSaver === 'background' && !st.winFocused) return true;
+    return false;
+  }
+
+  function syncBackgroundIdleState() {
+    const paused = isAppRenderPaused();
+    document.body.classList.toggle('win-bg-idle', paused);
+    if (!paused) {
+      wakeAnimLoop();
+      st.waveEngine?.wake?.();
+    }
+  }
+
+  function updateOptimizationUI() {
+    const cfg = NexoryStore.get();
+    const mode = getOptMode(cfg);
+    qsa('#opt-mode-cards .opt-mode-card').forEach((b) => {
+      b.classList.toggle('active', b.dataset.opt === mode);
+    });
+    $('sw-opt-pause-unfocused')?.classList.toggle('on', cfg.optPauseUnfocused !== false);
+    $('sw-opt-gaming-audio')?.classList.toggle('on', cfg.optGamingLightAudio !== false);
+    $('sw-opt-gaming-overlay')?.classList.toggle('on', cfg.optGamingHideOverlay !== false);
+
+    if ($('opt-tel-wave')) {
+      $('opt-tel-wave').textContent = mode === 'gaming'
+        ? 'Статика (0 FPS)'
+        : (mode === 'normal' ? '30 FPS · автостоп' : '60 FPS (полная)');
+    }
+    if ($('opt-tel-blur')) {
+      $('opt-tel-blur').textContent = mode === 'gaming'
+        ? 'Отключён (0% GPU)'
+        : (mode === 'normal' ? 'Оптимизирован' : 'Полный блюр');
+    }
+    if ($('opt-tel-audio')) {
+      $('opt-tel-audio').textContent = (mode === 'gaming' && cfg.optGamingLightAudio !== false)
+        ? 'Лёгкий DSP (playback)'
+        : 'Плавный (playback)';
+    }
+    if ($('opt-tel-bg')) {
+      const pauseUnf = mode === 'gaming' || (mode === 'normal' && cfg.optPauseUnfocused !== false);
+      $('opt-tel-bg').textContent = pauseUnf ? '0 FPS (полный сон)' : 'Активный фон';
+    }
+  }
+
+  function applyOptimizationMode() {
+    const cfg = NexoryStore.get();
+    const mode = getOptMode(cfg);
+    document.documentElement.setAttribute('data-opt-mode', mode);
+
+    // Lightweight audio DSP bypass in Gaming mode (disables heavy ConvolverNode reverb & 8D rAF)
+    if (typeof AudioFX?.setLightAudioMode === 'function') {
+      AudioFX.setLightAudioMode(mode === 'gaming' && cfg.optGamingLightAudio !== false);
+    }
+
+    // Hide transparent overlay window in Gaming mode if enabled (prevents Windows MPO / CS2 FPS drop!)
+    const hideOvInGame = mode === 'gaming' && cfg.optGamingHideOverlay !== false;
+    if (hideOvInGame) {
+      NexoryDesktop.setOverlay({ enabled: false, mode: 'disabled' }).catch(() => {});
+    } else if (cfg.overlay?.enabled && (cfg.overlay?.mode || 'card') !== 'disabled') {
+      NexoryDesktop.setOverlay(cfg.overlay).catch(() => {});
+    }
+
+    syncBackgroundIdleState();
+    updateOptimizationUI();
+    syncSettingsIntuitiveState();
+    st.waveEngine?.wake?.();
+    wakeAnimLoop();
   }
 
   function applyLanguage(lang) {
@@ -711,8 +792,8 @@
     qsa('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
     qsa('.rail-btn[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
     $('rail-home-ico').className = name === 'home' ? 'ico ico-home-bold' : 'ico ico-home';
-    if (name === 'home') renderHomeSections();
-    if (name === 'player') renderMainPlayerQueue();
+    if (name === 'home') { renderHomeSections(); st.waveEngine?.wake?.(); }
+    if (name === 'player') { renderMainPlayerQueue(); wakeAnimLoop(); }
     if (name === 'library') renderLibrary();
     if (name === 'rooms') window.NexoryRooms?.onViewActivated?.();
     if (name === 'search') {
@@ -1756,6 +1837,7 @@
   function openFullPlayer(withLyrics = null) {
     st.fpOpen = true;
     $('full-player').classList.add('open');
+    wakeAnimLoop();
     const viewMode = NexoryStore.get().fpViewMode || 'both';
     if (withLyrics !== null) {
       st.lyricsOpen = withLyrics;
@@ -1777,6 +1859,7 @@
     st.fpOpen = false;
     $('full-player').classList.remove('open');
     $('lyrics-ctx-popover')?.classList.remove('open');
+    if (st.view === 'home') st.waveEngine?.wake?.();
   }
 
   async function loadLyricsForCurrent() {
@@ -1916,31 +1999,60 @@
     ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill();
   }
 
-  function animLoop(now) {
-    const dt = st.lastAnimFrame ? Math.min(0.05, (now - st.lastAnimFrame) / 1000) : 0.016;
-    st.lastAnimFrame = now;
+  let animRafId = 0;
+  let lastAnimDraw = 0;
+
+  function shouldRunAnimLoop(cfg) {
+    if (isAppRenderPaused(cfg)) return false;
+    return Boolean(st.fpOpen || st.view === 'player');
+  }
+
+  function wakeAnimLoop() {
+    if (animRafId) return;
     const cfg = NexoryStore.get();
-    const saver = cfg.resourceSaver;
-    const pausedBySaver = (saver === 'background' && !st.winFocused) || (saver === 'minimized' && document.hidden);
-    if (!pausedBySaver) {
-      const a = activeAudio();
-      if (st.fpOpen) {
-        drawSeekCanvas($('fp-seek-canvas'), now, true);
-        if (window.NexoryKaraoke?.drawVisualizer) {
-          window.NexoryKaraoke.drawVisualizer($('fp-vis-canvas'), cfg, a, now);
-        }
-        if (st.lyricsOpen) {
-          window.NexoryKaraoke?.syncTick?.(getSmoothTime(), dt, cfg);
-        }
+    if (!shouldRunAnimLoop(cfg)) return;
+    st.lastAnimFrame = performance.now();
+    animRafId = requestAnimationFrame(animLoop);
+  }
+
+  function animLoop(now) {
+    animRafId = 0;
+    const cfg = NexoryStore.get();
+    if (!shouldRunAnimLoop(cfg)) return; // 0% CPU/GPU when hidden, unfocused, or on Home/Library/Rooms!
+
+    const mode = getOptMode(cfg);
+    const a = activeAudio();
+    const isPlaying = Boolean(a && !a.paused);
+    const needSmooth = isPlaying && (st.fpOpen && st.lyricsOpen);
+    const targetFps = mode === 'gaming'
+      ? (isPlaying ? 10 : 2)
+      : (mode === 'normal' ? (needSmooth ? 60 : (isPlaying ? 30 : 4)) : 60);
+
+    const minInterval = 1000 / targetFps;
+    if ((now - lastAnimDraw) < (minInterval - 1.5)) {
+      animRafId = requestAnimationFrame(animLoop);
+      return;
+    }
+    const dt = st.lastAnimFrame ? Math.min(0.08, (now - st.lastAnimFrame) / 1000) : 0.016;
+    st.lastAnimFrame = now;
+    lastAnimDraw = now;
+
+    if (st.fpOpen) {
+      drawSeekCanvas($('fp-seek-canvas'), now, true);
+      if (mode !== 'gaming' && window.NexoryKaraoke?.drawVisualizer) {
+        window.NexoryKaraoke.drawVisualizer($('fp-vis-canvas'), cfg, a, now);
       }
-      if (st.view === 'player') {
-        drawSeekCanvas($('np-seek-canvas'), now, false);
-        if (window.NexoryKaraoke?.drawVisualizer) {
-          window.NexoryKaraoke.drawVisualizer($('np-vis-canvas'), cfg, a, now);
-        }
+      if (st.lyricsOpen) {
+        window.NexoryKaraoke?.syncTick?.(getSmoothTime(), dt, cfg);
       }
     }
-    requestAnimationFrame(animLoop);
+    if (st.view === 'player') {
+      drawSeekCanvas($('np-seek-canvas'), now, false);
+      if (mode !== 'gaming' && window.NexoryKaraoke?.drawVisualizer) {
+        window.NexoryKaraoke.drawVisualizer($('np-vis-canvas'), cfg, a, now);
+      }
+    }
+    animRafId = requestAnimationFrame(animLoop);
   }
 
   // ===== CONTEXT MENU =====
@@ -2008,6 +2120,7 @@
 
   const SETTINGS_DESCS = {
     general: 'Язык, поведение окна, автозапуск и экономия ресурсов',
+    optimization: 'Снижение нагрузки WebView2 на GPU/CPU, защита FPS в играх и плавный аудиобуфер',
     audio: 'Устройство вывода, качество, кроссфейд, громкость и AudioFX',
     storage: 'Локальные папки с музыкой, офлайн-кэш и очистка данных',
     integrations: 'Подключение Яндекс Музыки, VK, SoundCloud и Discord RPC',
@@ -2053,6 +2166,8 @@
     };
 
     const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId].filter((v) => String(v || '').trim()).length;
+    const optMode = getOptMode(cfg);
+    setBadge('optimization', optMode === 'gaming' ? 'Игры' : (optMode === 'normal' ? 'Обычн.' : ''), optMode !== 'none');
     setBadge('integrations', connected > 0 ? `${connected}/3` : '', connected > 0);
     setBadge('audio', cfOn ? `${fx.crossfadeSec || 4}с` : '', cfOn);
     setBadge('overlay', ovOn ? 'Вкл' : '', ovOn);
@@ -2899,10 +3014,15 @@
     window.addEventListener('focus', () => {
       st.winFocused = true;
       AudioFX.setDucking(undefined, false);
+      syncBackgroundIdleState();
     });
     window.addEventListener('blur', () => {
       st.winFocused = false;
       if (AudioFX.getState().ducking) AudioFX.setDucking(undefined, true);
+      syncBackgroundIdleState();
+    });
+    document.addEventListener('visibilitychange', () => {
+      syncBackgroundIdleState();
     });
     window.addEventListener('beforeunload', () => saveLastSession(true));
 
@@ -3928,7 +4048,40 @@
     // General settings (startupMode & unplugPause handled by NexorySettingsUI)
     $('set-lang-grid').onclick = (e) => { const b = e.target.closest('[data-lang]'); if (b) { NexoryStore.patch({ language: b.dataset.lang }); applyLanguage(b.dataset.lang); syncSettingsControls(); toast(b.dataset.lang === 'en' ? 'Language updated' : 'Язык обновлён'); } };
     $('set-addpos-grid').onclick = (e) => { const b = e.target.closest('[data-addpos]'); if (b) { NexoryStore.patch({ playlistAddPosition: b.dataset.addpos }); syncSettingsControls(); } };
-    $('set-saver-grid').onclick = (e) => { const b = e.target.closest('[data-saver]'); if (b) { NexoryStore.patch({ resourceSaver: b.dataset.saver }); syncSettingsControls(); } };
+    // Optimization section controls (Нет / Обычная / Для игр)
+    if ($('opt-mode-cards')) {
+      $('opt-mode-cards').onclick = (e) => {
+        const card = e.target.closest('[data-opt]');
+        if (!card) return;
+        const m = card.dataset.opt;
+        NexoryStore.patch({ optimizationMode: m });
+        applyOptimizationMode();
+        toast(m === 'gaming' ? 'Режим «Для игр» включён (макс. FPS)' : (m === 'normal' ? 'Обычная оптимизация включена' : 'Оптимизация отключена'));
+      };
+    }
+    if ($('sw-opt-pause-unfocused')) {
+      $('sw-opt-pause-unfocused').onclick = () => {
+        const cur = NexoryStore.get().optPauseUnfocused !== false;
+        NexoryStore.patch({ optPauseUnfocused: !cur });
+        applyOptimizationMode();
+      };
+    }
+    if ($('sw-opt-gaming-audio')) {
+      $('sw-opt-gaming-audio').onclick = () => {
+        const cur = NexoryStore.get().optGamingLightAudio !== false;
+        NexoryStore.patch({ optGamingLightAudio: !cur });
+        applyOptimizationMode();
+      };
+    }
+    if ($('sw-opt-gaming-overlay')) {
+      $('sw-opt-gaming-overlay').onclick = () => {
+        const cur = NexoryStore.get().optGamingHideOverlay !== false;
+        NexoryStore.patch({ optGamingHideOverlay: !cur });
+        applyOptimizationMode();
+      };
+    }
+
+    $('set-saver-grid').onclick = (e) => { const b = e.target.closest('[data-saver]'); if (b) { NexoryStore.patch({ resourceSaver: b.dataset.saver }); syncSettingsControls(); syncBackgroundIdleState(); } };
     $('sw-autostart').onclick = async () => {
       const next = !$('sw-autostart').classList.contains('on');
       try {
@@ -4406,10 +4559,16 @@
     st.waveEngine = DotifyWaveEngine.mount(
       $('wave-canvas'),
       $('wave-glow-canvas'),
+      () => !activeAudio().paused,
       () => {
-        const saver = NexoryStore.get().resourceSaver;
-        if (saver === 'background' && !st.winFocused) return false;
-        return !activeAudio().paused;
+        const c = NexoryStore.get();
+        const m = getOptMode(c);
+        const paused = isAppRenderPaused(c) || st.view !== 'home' || st.fpOpen;
+        return {
+          paused,
+          fps: m === 'none' ? 60 : 30,
+          staticOnly: m === 'gaming',
+        };
       }
     );
     st.waveEngine.setMood(cfg.waveMood || 'default');
@@ -4422,7 +4581,8 @@
     renderMainPlayerQueue();
     syncPlayIcons();
     syncModeButtons();
-    requestAnimationFrame(animLoop);
+    applyOptimizationMode();
+    wakeAnimLoop();
     prefetchHomeData();
   }
 

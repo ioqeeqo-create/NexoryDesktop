@@ -57,6 +57,10 @@ const NexoryStore = (() => {
     startupMode: 'disabled', // disabled | track | queue
     unplugPause: true,
     resourceSaver: 'minimized', // off | minimized | background
+    optimizationMode: 'normal', // none | normal | gaming
+    optGamingHideOverlay: true,
+    optGamingLightAudio: true,
+    optPauseUnfocused: true,
 
     // Audio & Queue Behavior
     waveMood: 'default',

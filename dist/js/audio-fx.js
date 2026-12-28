@@ -49,6 +49,8 @@ const AudioFX = (() => {
   let fadeGen = 0;
   let masterVol = 0.65;
   let isDucked = false;
+  let convolverConnected = false;
+  let lightAudioBypass = false;
 
   function perceptualGain(v) {
     const u = clamp(v, 0, 1);
@@ -212,7 +214,12 @@ const AudioFX = (() => {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      ctx = new AC();
+      // Use 'playback' latencyHint for a larger, rock-solid OS audio buffer (eliminates track stuttering under CPU/GPU load!)
+      try {
+        ctx = new AC({ latencyHint: 'playback' });
+      } catch {
+        ctx = new AC();
+      }
 
       const bus = ctx.createGain();
       bus.gain.value = 1.0;
@@ -266,9 +273,9 @@ const AudioFX = (() => {
       panner.connect(dryGain);
       dryGain.connect(duckGain);
 
-      panner.connect(convolver);
-      convolver.connect(wetGain);
+      // Convolver is connected dynamically only when reverb > 0 and not in light/gaming audio bypass
       wetGain.connect(duckGain);
+      convolverConnected = false;
 
       duckGain.connect(analyser);
       analyser.connect(ctx.destination);
@@ -382,20 +389,36 @@ const AudioFX = (() => {
     }
   }
 
+  function syncConvolverRoute(wantActive) {
+    if (!panner || !convolver || !wetGain) return;
+    if (wantActive && !convolverConnected) {
+      try {
+        panner.connect(convolver);
+        convolver.connect(wetGain);
+        convolverConnected = true;
+      } catch {}
+    } else if (!wantActive && convolverConnected) {
+      try { panner.disconnect(convolver); } catch {}
+      try { convolver.disconnect(wetGain); } catch {}
+      convolverConnected = false;
+    }
+  }
+
   function applyReverb() {
     if (!dryGain || !wetGain) return;
     const mode = REVERB_MODES[state.reverbMode] ? state.reverbMode : 'off';
     const pct = clamp(state.reverb, 0, 100);
-    if (ctx && convolver) {
-      const irMode = mode === 'off' ? 'room' : mode;
-      const nextBuf = buildImpulse(ctx, irMode);
-      if (convolver.buffer !== nextBuf) convolver.buffer = nextBuf;
-    }
-    if (pct <= 0) {
+    if (lightAudioBypass || pct <= 0 || mode === 'off') {
+      syncConvolverRoute(false);
       wetGain.gain.value = 0.0;
       dryGain.gain.value = 1.0;
       return;
     }
+    if (ctx && convolver) {
+      const nextBuf = buildImpulse(ctx, mode);
+      if (convolver.buffer !== nextBuf) convolver.buffer = nextBuf;
+    }
+    syncConvolverRoute(true);
     const w = pct / 100;
     const modeCfg = REVERB_MODES[mode];
     if (mode !== 'off' && modeCfg && modeCfg.defaultPct > 0) {
@@ -408,10 +431,20 @@ const AudioFX = (() => {
     }
   }
 
+  function setLightAudioMode(enabled) {
+    lightAudioBypass = Boolean(enabled);
+    applyReverb();
+    applySpace();
+  }
+
+  function isConvolverActive() {
+    return convolverConnected;
+  }
+
   function applySpace() {
     if (panTimer) { cancelAnimationFrame(panTimer); panTimer = null; }
     if (!panner) return;
-    if (state.spaceMode === 'normal') {
+    if (state.spaceMode === 'normal' || lightAudioBypass) {
       panner.pan.value = 0;
       panLastPerf = 0;
       return;
@@ -907,6 +940,8 @@ const AudioFX = (() => {
     getInactiveDeck,
     setMasterVolume,
     getMasterVolume,
+    setLightAudioMode,
+    isConvolverActive,
     crossfadeTo,
     preloadStandby,
     resetStandbyDeck,

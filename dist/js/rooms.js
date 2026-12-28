@@ -4,6 +4,8 @@
 
   const STYLE_ID = 'nexory-rooms-styles';
   const MAX_ROOM_MEMBERS = 4;
+  const MAX_ROOM_QUEUE = 40;
+  const PLAYLIST_BATCH_LIMIT = 30;
   const BUILTIN_ROOMS_URL = 'http://c15.play2go.cloud:20490';
   const BUILTIN_ROOMS_KEY = 'a9807a28d9cb0dfb7918c77c3ca21ac5fa6b1f47f525f0ebbc68dd424ed4a4c1';
   const AVATAR_COLORS = ['#3f3f46', '#52525b', '#2563eb', '#059669', '#d97706', '#dc2626', '#0891b2', '#7c3aed'];
@@ -769,7 +771,7 @@
         display: flex;
         flex-direction: column;
         gap: 4px;
-        max-height: 420px;
+        max-height: 540px;
         overflow-y: auto;
         padding-right: 2px;
       }
@@ -1055,9 +1057,37 @@
       case 'queue_add': {
         const clean = sanitizeTrack(m.track, actor);
         if (!clean) return;
+        if (state.sharedQueue.length >= MAX_ROOM_QUEUE) {
+          deps.toast(`Очередь комнаты заполнена (максимум ${MAX_ROOM_QUEUE} треков)`);
+          return;
+        }
         state.sharedQueue.push(clean);
         deps.toast(`${actor.username} добавил «${clean.title}»`);
         await pushHostState(true);
+        break;
+      }
+      case 'queue_add_batch': {
+        const incoming = Array.isArray(m.tracks) ? m.tracks : [];
+        const space = Math.max(0, MAX_ROOM_QUEUE - state.sharedQueue.length);
+        const toAdd = incoming.slice(0, space).map((t) => sanitizeTrack(t, actor)).filter(Boolean);
+        if (!toAdd.length) return;
+        if (!deps.getCurrentTrack()?.id) {
+          const first = toAdd.shift();
+          if (toAdd.length) state.sharedQueue.push(...toAdd);
+          await hostPlayTrackNow(first, `${actor.username} добавил треков: ${toAdd.length + 1}`);
+        } else {
+          state.sharedQueue.push(...toAdd);
+          deps.toast(`${actor.username} добавил в очередь: ${toAdd.length} треков`);
+          await pushHostState(true);
+        }
+        break;
+      }
+      case 'queue_clear': {
+        if (state.sharedQueue.length) {
+          state.sharedQueue = [];
+          deps.toast(`${actor.username} очистил очередь комнаты`);
+          await pushHostState(true);
+        }
         break;
       }
       case 'queue_remove': {
@@ -1174,6 +1204,10 @@
   async function actionAddToQueue(track) {
     const clean = sanitizeTrack(track);
     if (!clean) return;
+    if (state.sharedQueue.length >= MAX_ROOM_QUEUE) {
+      deps.toast(`Очередь комнаты заполнена (максимум ${MAX_ROOM_QUEUE})`);
+      return;
+    }
     if (isHost()) {
       // If nothing is playing in room yet, start playing immediately!
       if (!deps.getCurrentTrack()?.id) {
@@ -1191,6 +1225,47 @@
       return;
     }
     deps.toast(`Добавлено в очередь: «${clean.title}»`);
+  }
+
+  async function actionAddBatchToQueue(tracks) {
+    const raw = (Array.isArray(tracks) ? tracks : []).slice(0, PLAYLIST_BATCH_LIMIT);
+    const space = Math.max(0, MAX_ROOM_QUEUE - state.sharedQueue.length);
+    const cleanList = raw.slice(0, space).map((t) => sanitizeTrack(t)).filter(Boolean);
+    if (!cleanList.length) {
+      deps.toast(`Очередь комнаты заполнена (максимум ${MAX_ROOM_QUEUE})`);
+      return 0;
+    }
+    if (isHost()) {
+      if (!deps.getCurrentTrack()?.id) {
+        const first = cleanList.shift();
+        if (cleanList.length) state.sharedQueue.push(...cleanList);
+        await hostPlayTrackNow(first, `Добавлено в комнату: ${cleanList.length + 1} треков`);
+        return cleanList.length + 1;
+      }
+      state.sharedQueue.push(...cleanList);
+      deps.toast(`Добавлено в очередь: ${cleanList.length} треков`);
+      await pushHostState(true);
+      return cleanList.length;
+    }
+    if (!canControl()) { deps.toast('Хост ограничил управление комнатой'); return 0; }
+    if (!sendRoomRelay({ type: 'room_cmd', cmd: 'queue_add_batch', tracks: cleanList, username: state.username, color: state.avatarColor })) {
+      deps.toast('Нет WebSocket-соединения с комнатой');
+      return 0;
+    }
+    deps.toast(`Отправлено в очередь: ${cleanList.length} треков`);
+    return cleanList.length;
+  }
+
+  async function actionClearQueue() {
+    if (!state.sharedQueue.length) return;
+    if (isHost()) {
+      state.sharedQueue = [];
+      await pushHostState(true);
+      deps.toast('Очередь комнаты очищена');
+      return;
+    }
+    if (!canControl()) { deps.toast('Хост ограничил управление комнатой'); return; }
+    sendRoomRelay({ type: 'room_cmd', cmd: 'queue_clear', username: state.username });
   }
 
   async function actionPlayNow(track) {
@@ -1337,7 +1412,7 @@
     state.playbackState = playbackState;
 
     const ts = Date.now();
-    const queueSnap = state.sharedQueue.slice(0, 40);
+    const queueSnap = state.sharedQueue.slice(0, MAX_ROOM_QUEUE);
     sendRoomRelay({
       type: 'sync',
       host_peer_id: state.hostPeerId,
@@ -1764,7 +1839,8 @@
     const listEl = $('rm-queue-list');
     const countEl = $('rm-queue-count');
     if (!listEl) return;
-    if (countEl) countEl.textContent = String(state.sharedQueue.length);
+    if (countEl) countEl.textContent = `${state.sharedQueue.length} / ${MAX_ROOM_QUEUE}`;
+    if ($('rm-queue-clear')) $('rm-queue-clear').classList.toggle('hidden', !state.sharedQueue.length || !canControl());
 
     if (!state.sharedQueue.length) {
       listEl.innerHTML = `<div class="rm-empty">Общая очередь пуста.<br/>Выбирайте треки в поиске справа — они сразу появятся у всех участников.</div>`;
@@ -1831,7 +1907,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 8px;border-bottom:1px solid var(--border-subtle);margin-bottom:4px">
               <button class="rm-mini-act" id="rm-pl-back">← Плейлисты</button>
               <span style="font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:center">${esc(pl.name || pl.title || 'Плейлист')}</span>
-              ${tracks.length ? `<button class="rm-mini-act" id="rm-pl-add-all">+ Все (${Math.min(tracks.length, 15)})</button>` : ''}
+              ${tracks.length ? `<button class="rm-mini-act" id="rm-pl-add-all">+ Все (${Math.min(tracks.length, PLAYLIST_BATCH_LIMIT)})</button>` : ''}
             </div>
             ${tracks.length ? tracks.slice(0, 60).map((t, i) => `
               <div class="rm-track-row">
@@ -1853,9 +1929,7 @@
           if ($('rm-pl-back')) $('rm-pl-back').onclick = () => { state.selectedPlaylistId = ''; updateSearchDom(); };
           if ($('rm-pl-add-all')) {
             $('rm-pl-add-all').onclick = async () => {
-              const batch = tracks.slice(0, 15);
-              for (const tr of batch) await actionAddToQueue(tr);
-              deps.toast(`Добавлено треков в очередь: ${batch.length}`);
+              await actionAddBatchToQueue(tracks);
             };
           }
           listEl.querySelectorAll('[data-sadd]').forEach((b) => {
@@ -1912,12 +1986,11 @@
         b.onclick = async (e) => {
           e.stopPropagation();
           const pl = playlists[Number(b.dataset.plQueue)];
-          const batch = (pl?.tracks || []).slice(0, 15);
-          if (!batch.length) return;
-          for (const tr of batch) await actionAddToQueue(tr);
+          const added = await actionAddBatchToQueue(pl?.tracks || []);
+          if (!added) return;
           b.classList.add('added');
-          b.textContent = '✓';
-          setTimeout(() => { b.classList.remove('added'); b.textContent = '+ В очередь'; }, 1000);
+          b.textContent = `✓ +${added}`;
+          setTimeout(() => { b.classList.remove('added'); b.textContent = '+ В очередь'; }, 1200);
         };
       });
       return;
@@ -2174,8 +2247,9 @@
               <div class="rm-panel-head">
                 <div class="rm-panel-title">
                   <span>Общая очередь</span>
-                  <span class="rm-count-pill" id="rm-queue-count">0</span>
+                  <span class="rm-count-pill" id="rm-queue-count">0 / ${MAX_ROOM_QUEUE}</span>
                 </div>
+                <button class="rm-mini-act hidden" id="rm-queue-clear" title="Очистить очередь">Очистить</button>
               </div>
               <div class="rm-list" id="rm-queue-list"></div>
             </div>
@@ -2266,6 +2340,7 @@
     $('rm-ctrl-prev').onclick = actionPrev;
     $('rm-ctrl-play').onclick = actionTogglePlay;
     $('rm-ctrl-skip').onclick = actionSkip;
+    if ($('rm-queue-clear')) $('rm-queue-clear').onclick = actionClearQueue;
     $('rm-prog-hit').onclick = (e) => {
       const a = deps.getActiveAudio();
       const dur = a && Number.isFinite(a.duration) && a.duration > 0 ? a.duration : ((state.nowPlaying?.durationMs || 0) / 1000);

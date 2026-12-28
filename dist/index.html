@@ -651,7 +651,7 @@
             <img src="assets/images/nexory-icon.png" alt="" />
             <div>
               <div style="font-weight:700;font-size:13.5px">Nexory Desktop</div>
-              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.5</div>
+              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.6.0</div>
             </div>
           </div>
           <div class="settings-search-box">
@@ -663,6 +663,7 @@
         <div class="settings-sidebar-scroll" id="settings-nav">
           <div class="settings-group-label" data-i18n="sg-app">Приложение</div>
           <button class="snav-btn active" data-spane="general"><span class="ico ico-settings"></span><span>Общее</span><span class="snav-badge" data-sbadge="general"></span></button>
+          <button class="snav-btn" data-spane="optimization"><span class="ico ico-tuning"></span><span>Оптимизация</span><span class="snav-badge" data-sbadge="optimization"></span></button>
           <button class="snav-btn" data-spane="audio"><span class="ico ico-headphones"></span><span>Аудио</span><span class="snav-badge" data-sbadge="audio"></span></button>
           <button class="snav-btn" data-spane="storage"><span class="ico ico-database"></span><span>Хранилище</span><span class="snav-badge" data-sbadge="storage"></span></button>
           <button class="snav-btn" data-spane="integrations"><span class="ico ico-link-round"></span><span>Интеграции</span><span class="snav-badge" data-sbadge="integrations"></span></button>
@@ -736,6 +737,72 @@
                 <button class="seg-btn" data-saver="minimized">При сворачивании</button>
                 <button class="seg-btn active" data-saver="background">В фоне</button>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1b. ОПТИМИЗАЦИЯ (Нет / Обычная / Для игр) -->
+        <div class="spane" id="spane-optimization">
+          <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-tuning"></span>Режим оптимизации GPU / CPU / FPS</div>
+            <div class="scard-desc" style="margin-bottom:10px">Управляет нагрузкой WebView2 на видеокарту и процессор — чтобы в фоне и в играх (CS2 и др.) не проседал FPS и не лагали треки.</div>
+            <div class="opt-mode-cards" id="opt-mode-cards">
+              <button type="button" class="opt-mode-card" data-opt="none">
+                <div class="opt-mode-head">
+                  <span class="opt-mode-title">Нет</span>
+                  <span class="opt-mode-tag">Макс. графика</span>
+                </div>
+                <div class="opt-mode-desc">Полные 60 FPS анимации волны, все блюры стекла, анимированный фон обложки и визуализатор без ограничений.</div>
+              </button>
+              <button type="button" class="opt-mode-card active" data-opt="normal">
+                <div class="opt-mode-head">
+                  <span class="opt-mode-title">Обычная</span>
+                  <span class="opt-mode-tag ok">Рекомендуется</span>
+                </div>
+                <div class="opt-mode-desc">Волна 30 FPS, полная остановка рендера в фоне и на других вкладках (~0% GPU), плавный аудиобуфер без заиканий.</div>
+              </button>
+              <button type="button" class="opt-mode-card" data-opt="gaming">
+                <div class="opt-mode-head">
+                  <span class="opt-mode-title">Для игр</span>
+                  <span class="opt-mode-tag game">Макс. FPS</span>
+                </div>
+                <div class="opt-mode-desc">Выключает все GPU-блюры, анимации, живую волну и тяжёлый Reverb DSP. 0% GPU в фоне и максимум FPS в CS2/играх.</div>
+              </button>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-layers"></span>Тонкая настройка</div>
+            <div class="scard-row">
+              <div>
+                <div class="scard-label">Останавливать рендер при потере фокуса</div>
+                <div class="scard-desc">Мгновенно замораживает все canvas-циклы и CSS-анимации, когда ты сворачиваешь окно или переключаешься в игру (Alt+Tab)</div>
+              </div>
+              <button class="dot-switch on" id="sw-opt-pause-unfocused"></button>
+            </div>
+            <div class="scard-row">
+              <div>
+                <div class="scard-label">Упрощать аудио-DSP в режиме «Для игр»</div>
+                <div class="scard-desc">Обходит тяжёлую свёртку Reverb (ConvolverNode) и 8D-панораму — треки не заикаются даже при 100% нагрузке на ПК</div>
+              </div>
+              <button class="dot-switch on" id="sw-opt-gaming-audio"></button>
+            </div>
+            <div class="scard-row">
+              <div>
+                <div class="scard-label">Скрывать оверлей в режиме «Для игр»</div>
+                <div class="scard-desc">Убирает прозрачное окно оверлея поверх игр, чтобы Windows не сбрасывал MPO / Flip Model и не резал FPS в CS2</div>
+              </div>
+              <button class="dot-switch on" id="sw-opt-gaming-overlay"></button>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-head-title"><span class="ico ico-info"></span>Текущее состояние движка</div>
+            <div class="opt-telemetry-grid" id="opt-telemetry-grid">
+              <div class="opt-tel-item"><span class="opt-tel-k">2D-волна</span><span class="opt-tel-v" id="opt-tel-wave">30 FPS · автостоп</span></div>
+              <div class="opt-tel-item"><span class="opt-tel-k">GPU Blur / Стекло</span><span class="opt-tel-v" id="opt-tel-blur">Оптимизирован</span></div>
+              <div class="opt-tel-item"><span class="opt-tel-k">Аудиобуфер</span><span class="opt-tel-v" id="opt-tel-audio">Плавный (playback)</span></div>
+              <div class="opt-tel-item"><span class="opt-tel-k">В фоне / Alt+Tab</span><span class="opt-tel-v" id="opt-tel-bg">0 FPS (сон)</span></div>
             </div>
           </div>
         </div>
@@ -1002,7 +1069,7 @@
             <div style="display:flex;align-items:center;gap:14px">
               <img src="assets/images/nexory-icon.png" style="width:52px;height:52px;border-radius:14px" alt="" />
               <div>
-                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.5.5</div>
+                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.6.0</div>
                 <div style="font-size:12.5px;color:var(--text-tertiary)">Rust + Tauri v2 · Локальная SQLite БД · Автообновление</div>
               </div>
             </div>

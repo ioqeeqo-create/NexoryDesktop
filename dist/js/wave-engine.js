@@ -104,10 +104,14 @@ const DotifyWaveEngine = (() => {
     ctx.putImageData(img, 0, 0);
   }
 
-  function mount(waveCanvas, glowCanvas, getPlaying) {
+  function mount(waveCanvas, glowCanvas, getPlaying, getPerfPolicy) {
     const ctx = waveCanvas.getContext('2d');
     let colorCacheKey = '';
     const colorCache = new Map();
+    let cachedTheme = readPrimaryTheme();
+    let rafId = 0;
+    let paintedOnce = false;
+    let lastDrawTs = 0;
     const getColor = (rgb, key) => {
       let c = colorCache.get(key);
       if (!c) {
@@ -139,11 +143,13 @@ const DotifyWaveEngine = (() => {
       waveCanvas.width = Math.round(width * dpr);
       waveCanvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cachedTheme = readPrimaryTheme();
       const m = MOODS.find((x) => x.id === st.target) || MOODS[0];
       paintAmbientGlow(glowCanvas, m.tint);
+      paintedOnce = false;
+      wake();
     };
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(waveCanvas);
-    resize();
 
     function blendedShape() {
       const u = smooth(0, 1, st.morph);
@@ -163,14 +169,51 @@ const DotifyWaveEngine = (() => {
       st.morph = 0;
       const m = MOODS.find((x) => x.id === id) || MOODS[0];
       paintAmbientGlow(glowCanvas, m.tint);
+      paintedOnce = false;
+      wake();
     }
 
     function setScattered(on) {
       st.scatteredTarget = on ? 1 : 0;
+      wake();
+    }
+
+    function refreshTheme() {
+      cachedTheme = readPrimaryTheme();
+      colorCacheKey = '';
+      paintedOnce = false;
+      wake();
+    }
+
+    function wake() {
+      if (rafId) return;
+      last = performance.now();
+      rafId = requestAnimationFrame(frame);
     }
 
     let last = performance.now();
     function frame(now) {
+      rafId = 0;
+      const policy = typeof getPerfPolicy === 'function'
+        ? (getPerfPolicy() || { paused: false, fps: 30, staticOnly: false })
+        : { paused: false, fps: 30, staticOnly: false };
+
+      const visibleOnScreen = !document.hidden && waveCanvas.offsetParent !== null && width > 0 && height > 0;
+      if (!visibleOnScreen || (policy.paused && paintedOnce)) {
+        return; // 0% GPU/CPU when hidden, unfocused, or on another tab!
+      }
+      if (policy.staticOnly && paintedOnce) {
+        return; // Gaming mode: 1 crisp static frame, zero continuous rAF!
+      }
+
+      const targetFps = Math.max(1, Number(policy.fps) || 30);
+      const minInterval = 1000 / targetFps;
+      if (paintedOnce && (now - lastDrawTs) < (minInterval - 1.5)) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
+      lastDrawTs = now;
+
       const dt = Math.min(0.05, (now - last) * 0.001);
       last = now;
       const playing = getPlaying();
@@ -178,9 +221,11 @@ const DotifyWaveEngine = (() => {
       st.scatter += (st.scatteredTarget - st.scatter) * Math.min(1, dt * 6);
 
       const shape = blendedShape();
-      st.phase += dt * shape.tempo * (playing ? 1.55 : 0.72);
+      if (!policy.staticOnly) {
+        st.phase += dt * shape.tempo * (playing ? 1.55 : 0.72);
+      }
 
-      const theme = readPrimaryTheme();
+      const theme = cachedTheme;
       const moodCol = lerpRgb(st.fromColor, st.toColor, smooth(0, 1, st.morph));
       const tint = lerpRgb(theme.primary, moodCol, 0.45);
       const ck = `${Math.round(tint.r)},${Math.round(tint.g)},${Math.round(tint.b)}`;
@@ -258,11 +303,14 @@ const DotifyWaveEngine = (() => {
         ctx.fillStyle = getColor(tint, k);
         ctx.fill(p);
       }
-      requestAnimationFrame(frame);
+      paintedOnce = true;
+      if (!policy.staticOnly && !policy.paused) {
+        rafId = requestAnimationFrame(frame);
+      }
     }
-    requestAnimationFrame(frame);
+    resize();
 
-    return { setMood, setScattered, resize };
+    return { setMood, setScattered, resize, wake, refreshTheme };
   }
 
   function getMood(id) {
