@@ -495,7 +495,7 @@ struct DiscordUpdateReq {
 }
 
 #[tauri::command]
-fn discord_update(state: tauri::State<'_, AppState>, req: DiscordUpdateReq) -> Result<String, String> {
+async fn discord_update(state: tauri::State<'_, AppState>, req: DiscordUpdateReq) -> Result<String, String> {
     state.discord.update(
         req.enabled,
         &req.client_id,
@@ -735,35 +735,79 @@ fn overlay_update(app: tauri::AppHandle, payload: serde_json::Value) {
     let _ = app.emit_to("overlay", "overlay-data", payload);
 }
 
+fn extract_yandex_token(u: &tauri::Url) -> Option<String> {
+    let mut sources: Vec<&str> = Vec::new();
+    if let Some(f) = u.fragment() {
+        sources.push(f);
+    }
+    if let Some(q) = u.query() {
+        sources.push(q);
+    }
+    for s in sources {
+        for pair in s.split('&') {
+            if let Some(val) = pair.strip_prefix("access_token=") {
+                let decoded = urlencoding::decode(val)
+                    .map(|c| c.into_owned())
+                    .unwrap_or_else(|_| val.to_string());
+                let clean = decoded.trim().to_string();
+                if clean.len() > 10 {
+                    return Some(clean);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_discord_app_id(u: &tauri::Url) -> Option<String> {
+    if let Some(q) = u.query() {
+        for pair in q.split('&') {
+            if let Some(val) = pair.strip_prefix("app_id=") {
+                let clean = val.trim();
+                if clean.len() >= 17 && clean.len() <= 21 && clean.chars().all(|c| c.is_ascii_digit()) {
+                    return Some(clean.to_string());
+                }
+            }
+        }
+    }
+    let path = u.path();
+    if let Some(rest) = path.strip_prefix("/developers/applications/") {
+        let seg = rest.split('/').next().unwrap_or("");
+        if seg.len() >= 17 && seg.len() <= 21 && seg.chars().all(|c| c.is_ascii_digit()) {
+            return Some(seg.to_string());
+        }
+    }
+    None
+}
+
 #[tauri::command]
-fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
+async fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("yandex-auth") {
         let _ = existing.close();
+        tokio::time::sleep(Duration::from_millis(120)).await;
     }
     let auth_url = "https://oauth.yandex.ru/authorize?response_type=token&client_id=23cabbbdc6cd418abb4b39c32c41195d"
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
 
-    let extract_token = |u: &tauri::Url| -> Option<String> {
-        let mut sources: Vec<&str> = Vec::new();
-        if let Some(f) = u.fragment() {
-            sources.push(f);
-        }
-        if let Some(q) = u.query() {
-            sources.push(q);
-        }
-        for s in sources {
-            for pair in s.split('&') {
-                if let Some(val) = pair.strip_prefix("access_token=") {
-                    let clean = val.trim().to_string();
-                    if clean.len() > 10 {
-                        return Some(clean);
+    let init_js = r#"
+        (function() {
+            var done = false;
+            function check() {
+                if (done) return;
+                try {
+                    var href = String(window.location.href || '');
+                    var m = href.match(/[?#&]access_token=([^&#]+)/);
+                    if (m && m[1] && m[1].length > 10) {
+                        done = true;
+                        window.location.replace('https://nexory.local/yandex-oauth-done?access_token=' + encodeURIComponent(m[1]));
                     }
-                }
+                } catch (e) {}
             }
-        }
-        None
-    };
+            check();
+            setInterval(check, 300);
+        })();
+    "#;
 
     let app_nav = app.clone();
     let app_load = app.clone();
@@ -773,22 +817,104 @@ fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
         tauri::WebviewUrl::External(auth_url),
     )
     .title("Вход в Яндекс Музыку")
-    .inner_size(460.0, 680.0)
+    .inner_size(480.0, 700.0)
     .center()
     .resizable(true)
+    .initialization_script(init_js)
     .on_navigation(move |nav_url| {
-        if let Some(tok) = extract_token(nav_url) {
+        if let Some(tok) = extract_yandex_token(nav_url) {
             let _ = app_nav.emit_to("main", "yandex-oauth-token", tok);
-            if let Some(w) = app_nav.get_webview_window("yandex-auth") {
-                let _ = w.close();
-            }
+            let app_close = app_nav.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                if let Some(w) = app_close.get_webview_window("yandex-auth") {
+                    let _ = w.close();
+                }
+            });
             return false;
         }
         true
     })
     .on_page_load(move |window, payload| {
-        if let Some(tok) = extract_token(payload.url()) {
+        if let Some(tok) = extract_yandex_token(payload.url()) {
             let _ = app_load.emit_to("main", "yandex-oauth-token", tok);
+            let _ = window.close();
+        }
+    })
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn discord_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("discord-auth") {
+        let _ = existing.close();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let portal_url = "https://discord.com/developers/applications"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let init_js = r#"
+        (function() {
+            var sent = false;
+            function injectHint() {
+                if (document.getElementById('nx-dc-oauth-hint') || !document.body) return;
+                var d = document.createElement('div');
+                d.id = 'nx-dc-oauth-hint';
+                d.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:999999;background:#5865F2;color:#fff;padding:10px 18px;border-radius:999px;font:600 13px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.48);pointer-events:none;max-width:92vw;text-align:center;';
+                d.textContent = 'Nexory: Войдите в Discord и откройте любое приложение (или нажмите New Application → Nexory) — ID подхватится сам';
+                document.body.appendChild(d);
+            }
+            function check() {
+                if (sent) return;
+                try {
+                    injectHint();
+                    var p = String(window.location.pathname || '');
+                    var m = p.match(/\/developers\/applications\/(\d{17,21})(?:\/|$)/);
+                    if (m && m[1]) {
+                        sent = true;
+                        window.location.replace('https://nexory.local/discord-app-done?app_id=' + encodeURIComponent(m[1]));
+                    }
+                } catch (e) {}
+            }
+            check();
+            setInterval(check, 350);
+        })();
+    "#;
+
+    let app_nav = app.clone();
+    let app_load = app.clone();
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        "discord-auth",
+        tauri::WebviewUrl::External(portal_url),
+    )
+    .title("Подключение Discord — Nexory")
+    .inner_size(980.0, 720.0)
+    .center()
+    .resizable(true)
+    .initialization_script(init_js)
+    .on_navigation(move |nav_url| {
+        if let Some(app_id) = extract_discord_app_id(nav_url) {
+            let _ = app_nav.emit_to("main", "discord-app-id", app_id);
+            let app_close = app_nav.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                if let Some(w) = app_close.get_webview_window("discord-auth") {
+                    let _ = w.close();
+                }
+            });
+            return false;
+        }
+        true
+    })
+    .on_page_load(move |window, payload| {
+        if let Some(app_id) = extract_discord_app_id(payload.url()) {
+            let _ = app_load.emit_to("main", "discord-app-id", app_id);
             let _ = window.close();
         }
     })
@@ -986,7 +1112,8 @@ fn main() {
             set_overlay_expanded,
             overlay_action,
             overlay_update,
-            yandex_oauth_login
+            yandex_oauth_login,
+            discord_oauth_login
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nexory");

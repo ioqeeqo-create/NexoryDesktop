@@ -2968,10 +2968,81 @@
     });
 
     for (const row of [$('home-releases-row'), $('home-similar-row'), $('home-ym-releases-row'), $('home-charts-row')].filter(Boolean)) {
-      row.addEventListener('wheel', (e) => {
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); row.scrollLeft += e.deltaY * 1.1; }
-      }, { passive: false });
+      let dragDown = false;
+      let dragMoved = false;
+      let dragStartX = 0;
+      let dragStartScroll = 0;
+      let dragLastX = 0;
+      let dragLastT = 0;
+      let dragVelocity = 0;
+      let inertiaRaf = 0;
+      let suppressNextClickUntil = 0;
+
+      const stopInertia = () => {
+        if (inertiaRaf) { cancelAnimationFrame(inertiaRaf); inertiaRaf = 0; }
+      };
+
+      row.addEventListener('dragstart', (e) => e.preventDefault());
+
+      row.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest('[data-card-menu]')) return;
+        stopInertia();
+        dragDown = true;
+        dragMoved = false;
+        dragStartX = e.clientX;
+        dragLastX = e.clientX;
+        dragLastT = performance.now();
+        dragVelocity = 0;
+        dragStartScroll = row.scrollLeft;
+      });
+
+      row.addEventListener('pointermove', (e) => {
+        if (!dragDown) return;
+        const dx = e.clientX - dragStartX;
+        if (!dragMoved && Math.abs(dx) > 6) {
+          dragMoved = true;
+          row.classList.add('is-dragging');
+          try { row.setPointerCapture(e.pointerId); } catch {}
+        }
+        if (dragMoved) {
+          row.scrollLeft = dragStartScroll - dx;
+          const now = performance.now();
+          const dt = Math.max(1, now - dragLastT);
+          dragVelocity = (dragLastX - e.clientX) / dt; // px per ms
+          dragLastX = e.clientX;
+          dragLastT = now;
+        }
+      });
+
+      const endDrag = (e) => {
+        if (!dragDown) return;
+        dragDown = false;
+        row.classList.remove('is-dragging');
+        try { row.releasePointerCapture(e.pointerId); } catch {}
+        if (dragMoved) {
+          suppressNextClickUntil = performance.now() + 180;
+          let vel = Math.max(-2.6, Math.min(2.6, dragVelocity)) * 16;
+          const step = () => {
+            if (Math.abs(vel) < 0.35) { inertiaRaf = 0; return; }
+            row.scrollLeft += vel;
+            vel *= 0.92;
+            inertiaRaf = requestAnimationFrame(step);
+          };
+          if (Math.abs(vel) >= 0.6) inertiaRaf = requestAnimationFrame(step);
+        }
+        dragMoved = false;
+      };
+
+      row.addEventListener('pointerup', endDrag);
+      row.addEventListener('pointercancel', endDrag);
+
       row.onclick = async (e) => {
+        if (performance.now() < suppressNextClickUntil) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         const card = e.target.closest('.cover-card');
         if (!card) return;
         const list = getHomeCardTrackList(card.dataset.cardGroup);
@@ -3905,6 +3976,36 @@
       NexoryStore.patch({ discordClientId: $('inp-discord-id').value.trim() });
       syncDiscord(true);
     };
+    if ($('btn-dc-oauth-login')) {
+      $('btn-dc-oauth-login').onclick = async () => {
+        try {
+          toast('Открываем окно подключения Discord...');
+          await NexoryDesktop.discordOAuthLogin();
+        } catch (e) {
+          toast(`Ошибка Discord: ${e.message || e}`);
+        }
+      };
+    }
+    if ($('btn-disc-dc')) {
+      $('btn-disc-dc').onclick = () => {
+        if ($('inp-discord-id')) $('inp-discord-id').value = '';
+        NexoryStore.patch({ discordEnabled: false, discordClientId: '' });
+        syncSettingsControls();
+        syncDiscord(true);
+        toast('Discord отключён');
+      };
+    }
+    if (typeof NexoryDesktop.onDiscordAppId === 'function') {
+      NexoryDesktop.onDiscordAppId((appId) => {
+        const id = String(appId || '').trim();
+        if (!id) return;
+        if ($('inp-discord-id')) $('inp-discord-id').value = id;
+        NexoryStore.patch({ discordEnabled: true, discordClientId: id });
+        syncSettingsControls();
+        syncDiscord(true);
+        toast(`Discord подключён (ID: ${id})`);
+      });
+    }
     if ($('btn-ym-oauth-login')) {
       $('btn-ym-oauth-login').onclick = async () => {
         try {

@@ -307,6 +307,25 @@ img { display: block; max-width: 100%; }
 .btn-yandex-login:hover { filter: brightness(1.06); transform: translateY(-1px); }
 .btn-yandex-login:active { transform: translateY(0); }
 .btn-yandex-login img { width: 20px; height: 20px; border-radius: 5px; }
+.btn-discord-login {
+  flex: 1;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #5865F2, #4752C4);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  box-shadow: 0 6px 20px rgba(88, 101, 242, .28);
+  transition: transform .13s ease, filter .15s ease;
+}
+.btn-discord-login:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.btn-discord-login:active { transform: translateY(0); }
+.btn-discord-login img { width: 20px; height: 20px; object-fit: contain; }
 .ico-play-circle { -webkit-mask-image: url('../assets/icons/play-circle-linear.svg'); mask-image: url('../assets/icons/play-circle-linear.svg'); }
 .ico-layers { -webkit-mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); }
 .ico-pen { -webkit-mask-image: url('../assets/icons/pen-new-square-linear.svg'); mask-image: url('../assets/icons/pen-new-square-linear.svg'); }
@@ -833,7 +852,20 @@ body[data-autohide="true"] .player-dock:focus-within {
 .playing-bars span:nth-child(3) { --bar-from: .2; --bar-to: .82; animation-delay: .34s; }
 .playing-bars.paused span { animation-play-state: paused; transform: scaleY(.32); }
 
-.cover-row { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 6px; }
+.cover-row {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  scrollbar-width: none;
+}
+.cover-row::-webkit-scrollbar { display: none; }
+.cover-row.is-dragging { cursor: grabbing; }
+.cover-row.is-dragging .cover-card { cursor: grabbing; }
+.cover-row img { -webkit-user-drag: none; user-drag: none; pointer-events: none; }
 .cover-card { width: 150px; flex-shrink: 0; cursor: pointer; }
 .cover-art-box {
   width: 150px;

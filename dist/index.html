@@ -869,7 +869,14 @@
               <button class="dot-switch" id="sw-discord"></button>
             </div>
             <div class="field-row">
-              <input class="text-input" id="inp-discord-id" type="text" placeholder="Discord Application ID (из Discord Developer Portal)" />
+              <button class="btn-discord-login" id="btn-dc-oauth-login" type="button">
+                <img src="assets/images/source-discord.svg" alt="" />
+                <span>Войти через Discord</span>
+              </button>
+              <button class="btn-secondary btn-danger" id="btn-disc-dc">Отключить</button>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-discord-id" type="text" placeholder="Или вставьте Discord Application ID вручную" />
               <span class="status-pill" id="discord-status-pill">Отключено</span>
             </div>
           </div>
@@ -991,7 +998,7 @@
             <div style="display:flex;align-items:center;gap:14px">
               <img src="assets/images/nexory-icon.png" style="width:52px;height:52px;border-radius:14px" alt="" />
               <div>
-                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.5.0</div>
+                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.5.2</div>
                 <div style="font-size:12.5px;color:var(--text-tertiary)">Rust + Tauri v2 · Локальная SQLite БД · Независимая архитектура</div>
               </div>
             </div>
