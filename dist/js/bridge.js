@@ -87,6 +87,11 @@ window.NexoryDesktop = (() => {
     overlayUpdate: (payload) => invoke('overlay_update', { payload }),
     yandexOAuthLogin: () => invoke('yandex_oauth_login'),
     discordOAuthLogin: () => invoke('discord_oauth_login'),
+    checkAppUpdate: () => invoke('check_app_update'),
+    installAppUpdate: (downloadUrl, isPortable) => invoke('install_app_update', {
+      downloadUrl: String(downloadUrl || ''),
+      isPortable: Boolean(isPortable),
+    }),
 
     // Events
     onMediaKey: (cb) => listen('media-key', cb),
@@ -97,5 +102,6 @@ window.NexoryDesktop = (() => {
     onFilesDropped: (cb) => listen('files-dropped', cb),
     onYandexOAuthToken: (cb) => listen('yandex-oauth-token', cb),
     onDiscordAppId: (cb) => listen('discord-app-id', cb),
+    onUpdateProgress: (cb) => listen('update-progress', cb),
   };
 })();

@@ -2561,6 +2561,10 @@
       });
     }
 
+    if (window.NexoryUpdater?.init) {
+      window.NexoryUpdater.init({ toast });
+    }
+
     if (window.NexoryKaraoke?.init) {
       window.NexoryKaraoke.init({
         onSeekSec: (sec) => {

@@ -7,10 +7,12 @@ mod system;
 
 use audio_proxy::AudioProxy;
 use db::{CachedTrack, Database, DbSnapshot, LocalTrack};
+use futures_util::StreamExt;
 use local_music::StorageStats;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -925,6 +927,288 @@ async fn discord_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// ===== AUTO-UPDATER (GitHub Releases: Portable & NSIS 1-click self-update) =====
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckResult {
+    current_version: String,
+    latest_version: String,
+    has_update: bool,
+    notes: String,
+    release_url: String,
+    setup_url: String,
+    portable_url: String,
+    is_portable: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressEvent {
+    stage: String,
+    pct: u32,
+    downloaded_mb: f64,
+    total_mb: f64,
+}
+
+fn parse_semver(raw: &str) -> (u32, u32, u32) {
+    let clean = raw.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+    let main_part = clean.split('-').next().unwrap_or(clean);
+    let mut it = main_part.split('.');
+    let major = it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let minor = it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let patch = it.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+fn detect_is_portable() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return true;
+    };
+    let Some(dir) = exe.parent() else {
+        return true;
+    };
+    !dir.join("uninstall.exe").exists()
+}
+
+#[tauri::command]
+async fn check_app_update(state: tauri::State<'_, AppState>) -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let client = state
+        .http
+        .read()
+        .map_err(|_| "http lock error".to_string())?
+        .clone();
+
+    let resp = client
+        .get("https://api.github.com/repos/ioqeeqo-create/NexoryDesktop/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", format!("NexoryDesktop/{current}"))
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка проверки обновлений: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API HTTP {}", resp.status().as_u16()));
+    }
+
+    let body_text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Ошибка чтения ответа: {e}"))?;
+    let val: serde_json::Value = serde_json::from_str(&body_text)
+        .map_err(|e| format!("Ошибка разбора ответа: {e}"))?;
+
+    let raw_tag = val["tag_name"].as_str().unwrap_or("").trim();
+    let latest = raw_tag.trim_start_matches(|c| c == 'v' || c == 'V').to_string();
+    let notes = val["body"].as_str().unwrap_or("").to_string();
+    let release_url = val["html_url"]
+        .as_str()
+        .unwrap_or("https://github.com/ioqeeqo-create/NexoryDesktop/releases/latest")
+        .to_string();
+
+    let mut setup_url = String::new();
+    let mut portable_url = String::new();
+    if let Some(assets) = val["assets"].as_array() {
+        for a in assets {
+            let name = a["name"].as_str().unwrap_or("").to_lowercase();
+            let dl = a["browser_download_url"].as_str().unwrap_or("").to_string();
+            if dl.is_empty() {
+                continue;
+            }
+            if name.ends_with(".exe") && (setup_url.is_empty() || name.contains("setup")) {
+                setup_url = dl;
+            } else if name.ends_with(".zip") && (portable_url.is_empty() || name.contains("portable")) {
+                portable_url = dl;
+            }
+        }
+    }
+
+    let has_update = !latest.is_empty() && parse_semver(&latest) > parse_semver(&current);
+    let is_portable = detect_is_portable();
+
+    Ok(UpdateCheckResult {
+        current_version: current,
+        latest_version: latest,
+        has_update,
+        notes,
+        release_url,
+        setup_url,
+        portable_url,
+        is_portable,
+    })
+}
+
+fn ps_escape(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    download_url: String,
+    is_portable: bool,
+) -> Result<(), String> {
+    let url_clean = download_url.trim().to_string();
+    if !url_clean.starts_with("https://github.com/ioqeeqo-create/NexoryDesktop/")
+        && !url_clean.starts_with("https://objects.githubusercontent.com/")
+        && !url_clean.starts_with("https://release-assets.githubusercontent.com/")
+    {
+        return Err("Недопустимый источник обновления".into());
+    }
+
+    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let current_exe_str = current_exe.to_string_lossy().to_string();
+
+    let tmp_dir = std::env::temp_dir().join("NexoryUpdate");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("Не удалось создать папку обновления: {e}"))?;
+
+    let is_zip = is_portable && url_clean.to_lowercase().ends_with(".zip");
+    let file_path = tmp_dir.join(if is_zip { "Nexory-Portable.zip" } else { "Nexory-Setup.exe" });
+
+    let client = state
+        .http
+        .read()
+        .map_err(|_| "http lock error".to_string())?
+        .clone();
+
+    let _ = app.emit_to(
+        "main",
+        "update-progress",
+        UpdateProgressEvent {
+            stage: "downloading".into(),
+            pct: 0,
+            downloaded_mb: 0.0,
+            total_mb: 0.0,
+        },
+    );
+
+    let resp = client
+        .get(&url_clean)
+        .header("User-Agent", format!("NexoryDesktop/{}", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(300))
+        .send()
+        .await
+        .map_err(|e| format!("Ошибка загрузки обновления: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Сервер вернул HTTP {}", resp.status().as_u16()));
+    }
+
+    let total_bytes = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&file_path)
+        .await
+        .map_err(|e| format!("Ошибка записи файла: {e}"))?;
+    let mut stream = resp.bytes_stream();
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u32 = 0;
+
+    use tokio::io::AsyncWriteExt;
+    while let Some(chunk) = stream.next().await {
+        let data = chunk.map_err(|e| format!("Обрыв загрузки: {e}"))?;
+        file.write_all(&data)
+            .await
+            .map_err(|e| format!("Ошибка записи на диск: {e}"))?;
+        downloaded += data.len() as u64;
+        let pct = if total_bytes > 0 {
+            ((downloaded as f64 / total_bytes as f64) * 100.0).min(100.0) as u32
+        } else {
+            0
+        };
+        if pct >= last_pct + 2 || pct == 100 {
+            last_pct = pct;
+            let _ = app.emit_to(
+                "main",
+                "update-progress",
+                UpdateProgressEvent {
+                    stage: "downloading".into(),
+                    pct,
+                    downloaded_mb: (downloaded as f64) / (1024.0 * 1024.0),
+                    total_mb: (total_bytes as f64) / (1024.0 * 1024.0),
+                },
+            );
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+
+    let _ = app.emit_to(
+        "main",
+        "update-progress",
+        UpdateProgressEvent {
+            stage: "installing".into(),
+            pct: 100,
+            downloaded_mb: (downloaded as f64) / (1024.0 * 1024.0),
+            total_mb: (total_bytes as f64) / (1024.0 * 1024.0),
+        },
+    );
+
+    let pid = std::process::id();
+    let script_path = tmp_dir.join("apply_update.ps1");
+    let script = if is_zip {
+        let ext_dir = tmp_dir.join("extracted");
+        format!(
+            "$ErrorActionPreference = 'SilentlyContinue'\r\n\
+             Wait-Process -Id {pid} -Timeout 25\r\n\
+             Start-Sleep -Milliseconds 400\r\n\
+             Expand-Archive -Path '{zip}' -DestinationPath '{ext}' -Force\r\n\
+             $newExe = Get-ChildItem -Path '{ext}' -Filter '*.exe' -Recurse | Select-Object -First 1\r\n\
+             if ($newExe) {{ Copy-Item -Path $newExe.FullName -Destination '{exe}' -Force }}\r\n\
+             Start-Process -FilePath '{exe}'\r\n\
+             Start-Sleep -Seconds 2\r\n\
+             Remove-Item -Path '{tmp}' -Recurse -Force\r\n",
+            pid = pid,
+            zip = ps_escape(&file_path.to_string_lossy()),
+            ext = ps_escape(&ext_dir.to_string_lossy()),
+            exe = ps_escape(&current_exe_str),
+            tmp = ps_escape(&tmp_dir.to_string_lossy()),
+        )
+    } else {
+        format!(
+            "$ErrorActionPreference = 'SilentlyContinue'\r\n\
+             Wait-Process -Id {pid} -Timeout 25\r\n\
+             Start-Sleep -Milliseconds 350\r\n\
+             Start-Process -FilePath '{setup}' -ArgumentList '/S' -Wait\r\n\
+             Start-Sleep -Milliseconds 400\r\n\
+             if (Test-Path '{exe}') {{ Start-Process -FilePath '{exe}' }}\r\n\
+             Start-Sleep -Seconds 2\r\n\
+             Remove-Item -Path '{tmp}' -Recurse -Force\r\n",
+            pid = pid,
+            setup = ps_escape(&file_path.to_string_lossy()),
+            exe = ps_escape(&current_exe_str),
+            tmp = ps_escape(&tmp_dir.to_string_lossy()),
+        )
+    };
+
+    std::fs::write(&script_path, script.as_bytes())
+        .map_err(|e| format!("Не удалось подготовить скрипт установки: {e}"))?;
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            &script_path.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить установщик: {e}"))?;
+
+    let app_exit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(280)).await;
+        app_exit.exit(0);
+    });
+
+    Ok(())
+}
+
 fn app_data_dir() -> PathBuf {
     if let Ok(appdata) = std::env::var("APPDATA") {
         return PathBuf::from(appdata).join("Nexory");
@@ -1113,7 +1397,9 @@ fn main() {
             overlay_action,
             overlay_update,
             yandex_oauth_login,
-            discord_oauth_login
+            discord_oauth_login,
+            check_app_update,
+            install_app_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nexory");

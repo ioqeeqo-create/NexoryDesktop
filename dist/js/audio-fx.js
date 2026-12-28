@@ -320,6 +320,8 @@ const AudioFX = (() => {
     }
     const primary = document.getElementById('audio');
     if (primary) primary.volume = actual;
+    const secondary = document.getElementById('audio-b');
+    if (secondary) secondary.volume = actual;
   }
 
   function getMasterVolume() {
@@ -494,7 +496,7 @@ const AudioFX = (() => {
 
     resetAudioElement(standby.el);
     standby.el.preload = 'auto';
-    standby.el.volume = masterVol;
+    standby.el.volume = perceptualGain(masterVol);
     standby.el.src = url;
     try { standby.el.load(); } catch {}
     if (ctx) {
@@ -575,7 +577,7 @@ const AudioFX = (() => {
         }
         try { standbyDeck.el.currentTime = 0; } catch {}
         applySpeed(standbyDeck.el);
-        standbyDeck.el.volume = masterVol;
+        standbyDeck.el.volume = perceptualGain(masterVol);
         if (ctx) {
           const now = ctx.currentTime;
           cancelAndHold(standbyDeck.gain.gain, now);
@@ -627,7 +629,7 @@ const AudioFX = (() => {
       } else {
         try { cur.pause(); } catch {}
       }
-      cur.volume = masterVol;
+      cur.volume = perceptualGain(masterVol);
       try { cur.currentTime = 0; } catch {}
       applySpeed(cur);
 
@@ -650,7 +652,7 @@ const AudioFX = (() => {
     } else {
       try { newDeck.el.pause(); } catch {}
     }
-    newDeck.el.volume = masterVol;
+    newDeck.el.volume = perceptualGain(masterVol);
     try { newDeck.el.currentTime = 0; } catch {}
     applySpeed(newDeck.el);
 
