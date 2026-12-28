@@ -65,11 +65,11 @@ const AudioFX = (() => {
     spaceMode: 'normal', // normal | 8d | 16d | custom
     spaceIntensity: 85, // 0..100
     spaceSpeed: 0.2, // 0.1..2.5 Hz
-    reverbMode: 'off', // off | headphones | room | hall
-    reverb: 0, // 0..100
-    crossfade: false,
+    reverbMode: 'room', // off | headphones | room | hall
+    reverb: 100, // 0..100
+    crossfade: true,
     crossfadeSec: 4,
-    normalization: false,
+    normalization: true,
     ducking: false,
     outputDeviceId: 'default',
   };

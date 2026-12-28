@@ -3,6 +3,9 @@
   'use strict';
 
   const STYLE_ID = 'nexory-rooms-styles';
+  const MAX_ROOM_MEMBERS = 4;
+  const BUILTIN_ROOMS_URL = 'http://c15.play2go.cloud:20490';
+  const BUILTIN_ROOMS_KEY = 'a9807a28d9cb0dfb7918c77c3ca21ac5fa6b1f47f525f0ebbc68dd424ed4a4c1';
   const AVATAR_COLORS = ['#3f3f46', '#52525b', '#2563eb', '#059669', '#d97706', '#dc2626', '#0891b2', '#7c3aed'];
 
   let deps = {
@@ -48,7 +51,8 @@
     renderedMode: '', // '' | 'lobby' | 'active'
     searchSource: 'yandex',
     searchQuery: '',
-    searchQuickTab: 'recent', // 'recent' | 'likes'
+    searchQuickTab: 'playlists', // 'playlists' | 'likes'
+    selectedPlaylistId: '',
     searchResults: [],
     searchLoading: false,
     searchSeq: 0,
@@ -97,8 +101,8 @@
 
   function getServerConfig() {
     const cfg = deps.getConfig() || {};
-    const base = String(cfg.roomsServerUrl || '').trim().replace(/\/+$/, '');
-    const secret = String(cfg.roomsServerSecret || '').trim();
+    const base = String(cfg.roomsServerUrl || BUILTIN_ROOMS_URL).trim().replace(/\/+$/, '');
+    const secret = String(cfg.roomsServerSecret || BUILTIN_ROOMS_KEY).trim();
     return { base, secret };
   }
 
@@ -1525,7 +1529,20 @@
     const code = String(rawCode || '').trim().toUpperCase();
     if (!code) { deps.toast('Введите код комнаты'); return; }
     try {
-      const room = await apiReq(`/flow-api/v1/rooms/${encodeURIComponent(code)}`, 'GET');
+      const [room, existingMembers] = await Promise.all([
+        apiReq(`/flow-api/v1/rooms/${encodeURIComponent(code)}`, 'GET'),
+        apiReq(`/flow-api/v1/room-members/${encodeURIComponent(code)}`, 'GET').catch(() => []),
+      ]);
+      const cutoff = Date.now() - 90000;
+      const activeOthers = (Array.isArray(existingMembers) ? existingMembers : []).filter((m) => {
+        if (!m || m.peer_id === state.peerId) return false;
+        const t = Date.parse(m.last_seen || '') || Number(m.last_seen || 0);
+        return !t || t >= cutoff;
+      });
+      if (activeOthers.length >= MAX_ROOM_MEMBERS) {
+        deps.toast(`Комната заполнена (максимум ${MAX_ROOM_MEMBERS} участника)`);
+        return;
+      }
       await apiReq('/flow-api/v1/room-members', 'PUT', {
         room_id: code,
         peer_id: state.peerId,
@@ -1714,9 +1731,12 @@
     const wrap = $('rm-members-list');
     if (!wrap) return;
     const host = isHost();
-    const list = state.members.length
+    const list = (state.members.length
       ? state.members
-      : [{ peer_id: state.peerId, username: state.username, profile: { avatar: state.avatar, color: state.avatarColor } }];
+      : [{ peer_id: state.peerId, username: state.username, profile: { avatar: state.avatar, color: state.avatarColor } }]).slice(0, MAX_ROOM_MEMBERS);
+
+    const capEl = $('rm-members-cap');
+    if (capEl) capEl.textContent = `${list.length} / ${MAX_ROOM_MEMBERS}`;
 
     wrap.innerHTML = list.map((m) => {
       const isMHost = m.peer_id === state.hostPeerId;
@@ -1796,9 +1816,116 @@
       return;
     }
 
-    const items = isSearching ? state.searchResults : getQuickTracks();
+    const cfg = deps.getConfig() || {};
+
+    // Playlists browser when not searching and on "Плейлисты" tab
+    if (!isSearching && state.searchQuickTab === 'playlists') {
+      const playlists = Array.isArray(cfg.playlists) ? cfg.playlists : [];
+      if (state.selectedPlaylistId) {
+        const pl = playlists.find((p) => String(p.id) === String(state.selectedPlaylistId));
+        if (!pl) {
+          state.selectedPlaylistId = '';
+        } else {
+          const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
+          listEl.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 8px;border-bottom:1px solid var(--border-subtle);margin-bottom:4px">
+              <button class="rm-mini-act" id="rm-pl-back">← Плейлисты</button>
+              <span style="font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:center">${esc(pl.name || pl.title || 'Плейлист')}</span>
+              ${tracks.length ? `<button class="rm-mini-act" id="rm-pl-add-all">+ Все (${Math.min(tracks.length, 15)})</button>` : ''}
+            </div>
+            ${tracks.length ? tracks.slice(0, 60).map((t, i) => `
+              <div class="rm-track-row">
+                <img class="rm-track-cov" src="${esc(t.cover || 'assets/images/nexory-icon.png')}" alt="" />
+                <div class="rm-track-info">
+                  <div class="rm-track-t">${esc(t.title)}</div>
+                  <div class="rm-track-sub">
+                    <span>${esc(t.artist || '')}</span>
+                    ${t.durationMs ? `<span>· ${fmtMs(t.durationMs)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="rm-track-acts">
+                  <button class="rm-mini-act" data-sadd="${i}" title="Поставить в общую очередь">+ Очередь</button>
+                  <button class="rm-mini-act icon-only" data-splay="${i}" title="Включить сейчас для всех"><span class="ico ico-xs ico-play"></span></button>
+                </div>
+              </div>
+            `).join('') : `<div class="rm-empty">В этом плейлисте пока нет треков</div>`}
+          `;
+          if ($('rm-pl-back')) $('rm-pl-back').onclick = () => { state.selectedPlaylistId = ''; updateSearchDom(); };
+          if ($('rm-pl-add-all')) {
+            $('rm-pl-add-all').onclick = async () => {
+              const batch = tracks.slice(0, 15);
+              for (const tr of batch) await actionAddToQueue(tr);
+              deps.toast(`Добавлено треков в очередь: ${batch.length}`);
+            };
+          }
+          listEl.querySelectorAll('[data-sadd]').forEach((b) => {
+            b.onclick = () => {
+              const tr = tracks[Number(b.dataset.sadd)];
+              if (!tr) return;
+              actionAddToQueue(tr);
+              b.classList.add('added');
+              b.textContent = '✓';
+              setTimeout(() => { b.classList.remove('added'); b.textContent = '+ Очередь'; }, 900);
+            };
+          });
+          listEl.querySelectorAll('[data-splay]').forEach((b) => {
+            b.onclick = () => {
+              const tr = tracks[Number(b.dataset.splay)];
+              if (tr) actionPlayNow(tr);
+            };
+          });
+          return;
+        }
+      }
+
+      if (!playlists.length) {
+        listEl.innerHTML = `<div class="rm-empty">У вас пока нет плейлистов.<br/>Воспользуйтесь поиском выше или вкладкой «Любимые».</div>`;
+        return;
+      }
+
+      listEl.innerHTML = playlists.map((p, idx) => {
+        const cov = p.cover || p.tracks?.[0]?.cover || 'assets/images/nexory-icon.png';
+        const cnt = Array.isArray(p.tracks) ? p.tracks.length : 0;
+        return `
+          <div class="rm-track-row" data-open-pl="${esc(p.id)}" style="cursor:pointer">
+            <img class="rm-track-cov" src="${esc(cov)}" alt="" />
+            <div class="rm-track-info">
+              <div class="rm-track-t">${esc(p.name || p.title || 'Плейлист')}</div>
+              <div class="rm-track-sub"><span>${cnt} треков</span></div>
+            </div>
+            <div class="rm-track-acts">
+              ${cnt > 0 ? `<button class="rm-mini-act" data-pl-queue="${idx}" title="Добавить треки в очередь">+ В очередь</button>` : ''}
+              <button class="rm-mini-act icon-only" data-pl-open="${esc(p.id)}" title="Открыть плейлист">›</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-open-pl]').forEach((row) => {
+        row.onclick = (e) => {
+          if (e.target.closest('[data-pl-queue]')) return;
+          state.selectedPlaylistId = row.dataset.openPl;
+          updateSearchDom();
+        };
+      });
+      listEl.querySelectorAll('[data-pl-queue]').forEach((b) => {
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          const pl = playlists[Number(b.dataset.plQueue)];
+          const batch = (pl?.tracks || []).slice(0, 15);
+          if (!batch.length) return;
+          for (const tr of batch) await actionAddToQueue(tr);
+          b.classList.add('added');
+          b.textContent = '✓';
+          setTimeout(() => { b.classList.remove('added'); b.textContent = '+ В очередь'; }, 1000);
+        };
+      });
+      return;
+    }
+
+    const items = isSearching ? state.searchResults : (cfg.likes || []).slice(0, 40);
     if (!items.length) {
-      listEl.innerHTML = `<div class="rm-empty">${isSearching ? 'Ничего не найдено' : 'Здесь появятся ваши недавние и любимые треки — или воспользуйтесь поиском выше'}</div>`;
+      listEl.innerHTML = `<div class="rm-empty">${isSearching ? 'Ничего не найдено' : 'В «Любимых» пока нет треков — воспользуйтесь поиском выше'}</div>`;
       return;
     }
 
@@ -1843,7 +1970,6 @@
     if (!root) return;
     ensureIdentity();
     state.renderedMode = 'lobby';
-    const { base, secret } = getServerConfig();
 
     root.innerHTML = `
       <div class="rm-shell">
@@ -1852,24 +1978,7 @@
             <h1 class="rm-page-title">Комнаты</h1>
             <span class="rm-status-chip" id="rm-srv-chip"><i></i>Проверка...</span>
           </div>
-          <div class="rm-topbar-actions">
-            <button class="rm-btn" id="rm-srv-toggle">
-              <span class="ico ico-xs ico-settings"></span>
-              <span>Сервер</span>
-            </button>
-          </div>
         </div>
-
-        ${state.showServerCfg ? `
-          <div class="rm-surface rm-srv-drawer">
-            <div class="rm-kicker">Подключение к серверу комнат</div>
-            <div class="rm-srv-grid">
-              <input class="text-input" id="rm-srv-url" type="text" value="${esc(base)}" placeholder="http://host:port" />
-              <input class="text-input" id="rm-srv-sec" type="password" value="${esc(secret)}" placeholder="Секретный ключ" />
-              <button class="rm-btn active-pill" id="rm-srv-save" style="height:38px">Сохранить</button>
-            </div>
-          </div>
-        ` : ''}
 
         <div class="rm-lobby-grid">
           <div class="rm-surface rm-profile-card">
@@ -1907,7 +2016,7 @@
             <div class="rm-session-hero">
               <div class="rm-kicker" style="margin-bottom:8px">Совместное прослушивание</div>
               <h2>Слушайте музыку синхронно</h2>
-              <p>Создайте комнату и поделитесь кодом. Каждый участник сможет искать треки, добавлять их в общую очередь и переключать воспроизведение в реальном времени.</p>
+              <p>Создайте комнату до ${MAX_ROOM_MEMBERS} человек и поделитесь кодом. Каждый участник сможет искать треки, добавлять их из плейлистов в общую очередь и переключать воспроизведение в реальном времени.</p>
             </div>
 
             <div style="display:flex;flex-direction:column;gap:14px">
@@ -1929,17 +2038,6 @@
     `;
 
     updateHeaderStatusDom();
-
-    $('rm-srv-toggle').onclick = () => { state.showServerCfg = !state.showServerCfg; renderLobbyView(); };
-    if ($('rm-srv-save')) {
-      $('rm-srv-save').onclick = async () => {
-        const url = ($('rm-srv-url')?.value || '').trim().replace(/\/+$/, '');
-        const sec = ($('rm-srv-sec')?.value || '').trim();
-        deps.patchConfig({ roomsServerUrl: url, roomsServerSecret: sec });
-        const ok = await checkServerHealth();
-        deps.toast(ok ? 'Сервер подключён' : 'Сервер не отвечает');
-      };
-    }
 
     const fileInp = $('rm-av-file');
     $('rm-av-pick-btn').onclick = () => fileInp.click();
@@ -2035,6 +2133,7 @@
 
         <div class="rm-surface rm-members-strip">
           <div class="rm-av-stack-wrap" id="rm-members-list"></div>
+          <span class="rm-count-pill" id="rm-members-cap">1 / ${MAX_ROOM_MEMBERS}</span>
         </div>
 
         <div class="rm-studio-grid">
@@ -2100,10 +2199,9 @@
                   <button class="rm-src-btn ${state.searchSource === 'yandex' ? 'active' : ''}" data-rsrc="yandex"><img src="assets/images/source-yandex-music.png" alt="" />Яндекс</button>
                   <button class="rm-src-btn ${state.searchSource === 'vk' ? 'active' : ''}" data-rsrc="vk"><img src="assets/images/source-vk.png" alt="" />VK</button>
                   <button class="rm-src-btn ${state.searchSource === 'soundcloud' ? 'active' : ''}" data-rsrc="soundcloud"><img src="assets/images/source-soundcloud.png" alt="" />SC</button>
-                  <button class="rm-src-btn ${state.searchSource === 'local' ? 'active' : ''}" data-rsrc="local">Локальные</button>
                 </div>
                 <div class="rm-src-pills" id="rm-quick-tabs">
-                  <button class="rm-src-btn ${state.searchQuickTab === 'recent' ? 'active' : ''}" data-rq="recent">Недавнее</button>
+                  <button class="rm-src-btn ${state.searchQuickTab === 'playlists' ? 'active' : ''}" data-rq="playlists">Плейлисты</button>
                   <button class="rm-src-btn ${state.searchQuickTab === 'likes' ? 'active' : ''}" data-rq="likes">Любимые</button>
                 </div>
               </div>

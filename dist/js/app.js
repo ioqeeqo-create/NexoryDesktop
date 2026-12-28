@@ -1645,20 +1645,21 @@
     const key = `${cfg.discordEnabled}:${cfg.discordClientId}:${trackKey(t)}:${!a.paused}`;
     if (!force && key === st.lastDiscordKey) return;
     st.lastDiscordKey = key;
+    const pill = $('discord-status-pill');
+    const adminHint = $('discord-admin-hint');
     if (!cfg.discordEnabled) {
-      if ($('discord-status-pill')) {
-        $('discord-status-pill').textContent = 'Отключено';
-        $('discord-status-pill').classList.remove('ok');
-      }
+      if (pill) { pill.textContent = 'Отключено'; pill.classList.remove('ok'); }
+      if (adminHint) adminHint.classList.add('hidden');
       NexoryDesktop.discordUpdate({ enabled: false }).catch(() => {});
       return;
     }
     if (!cfg.discordClientId) {
-      if ($('discord-status-pill')) $('discord-status-pill').textContent = 'Укажите App ID';
+      if (pill) { pill.textContent = 'Войдите или укажите ID'; pill.classList.remove('ok'); }
+      if (adminHint) adminHint.classList.add('hidden');
       return;
     }
     try {
-      const res = await NexoryDesktop.discordUpdate({
+      const res = String(await NexoryDesktop.discordUpdate({
         enabled: true,
         clientId: cfg.discordClientId,
         title: t?.title || '',
@@ -1667,16 +1668,30 @@
         playing: !a.paused,
         elapsedSec: a.currentTime || 0,
         durationSec: a.duration || (t?.durationMs ? t.durationMs / 1000 : 0),
-      });
-      if ($('discord-status-pill')) {
-        $('discord-status-pill').textContent = res === 'connected' ? 'Активно в Discord' : 'Готово';
-        $('discord-status-pill').classList.toggle('ok', res === 'connected');
+      }) || '');
+      if (adminHint) adminHint.classList.toggle('hidden', res !== 'admin_required');
+      if (pill) {
+        if (res === 'connected' || res.startsWith('connected:')) {
+          const uname = res.includes(':') ? res.split(':').slice(1).join(':') : '';
+          pill.textContent = uname ? `Подключено: ${uname}` : 'Активно в Discord';
+          pill.classList.add('ok');
+        } else if (res === 'admin_required') {
+          pill.textContent = 'Discord от админа';
+          pill.classList.remove('ok');
+        } else if (res === 'invalid_id') {
+          pill.textContent = 'Неверный App ID';
+          pill.classList.remove('ok');
+        } else if (res === 'not_running') {
+          pill.textContent = 'Discord не запущен';
+          pill.classList.remove('ok');
+        } else {
+          pill.textContent = 'Отключено';
+          pill.classList.remove('ok');
+        }
       }
     } catch {
-      if ($('discord-status-pill')) {
-        $('discord-status-pill').textContent = 'Discord не найден';
-        $('discord-status-pill').classList.remove('ok');
-      }
+      if (pill) { pill.textContent = 'Ошибка Discord'; pill.classList.remove('ok'); }
+      if (adminHint) adminHint.classList.add('hidden');
     }
   }
 
@@ -3997,6 +4012,15 @@
         syncSettingsControls();
         syncDiscord(true);
         toast('Discord отключён');
+      };
+    }
+    if ($('btn-dc-relaunch-admin')) {
+      $('btn-dc-relaunch-admin').onclick = async () => {
+        try {
+          await NexoryDesktop.relaunchAsAdmin();
+        } catch (e) {
+          toast(e?.message || 'Отменено');
+        }
       };
     }
     if (typeof NexoryDesktop.onDiscordAppId === 'function') {

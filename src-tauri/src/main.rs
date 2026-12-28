@@ -497,6 +497,33 @@ struct DiscordUpdateReq {
 }
 
 #[tauri::command]
+async fn relaunch_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_esc = ps_escape(&exe.to_string_lossy());
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let status = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &format!("Start-Process -FilePath '{exe_esc}' -Verb RunAs"),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("Запуск от имени администратора отменён".into());
+    }
+    let app_exit = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(220)).await;
+        app_exit.exit(0);
+    });
+    Ok(())
+}
+
+#[tauri::command]
 async fn discord_update(state: tauri::State<'_, AppState>, req: DiscordUpdateReq) -> Result<String, String> {
     state.discord.update(
         req.enabled,
@@ -1391,6 +1418,7 @@ fn main() {
             set_proxy,
             test_proxy,
             discord_update,
+            relaunch_as_admin,
             set_global_hotkeys,
             set_overlay,
             set_overlay_expanded,

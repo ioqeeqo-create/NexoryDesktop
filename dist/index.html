@@ -879,6 +879,10 @@
               <input class="text-input" id="inp-discord-id" type="text" placeholder="Или вставьте Discord Application ID вручную" />
               <span class="status-pill" id="discord-status-pill">Отключено</span>
             </div>
+            <div class="hidden" id="discord-admin-hint" style="margin-top:8px;padding:10px 12px;border-radius:11px;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.26);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <span style="font-size:12px;color:#fcd34d;line-height:1.4;flex:1;min-width:180px">Discord запущен от имени администратора — Windows блокирует подключение. Перезапустите Nexory от админа или откройте Discord в обычном режиме.</span>
+              <button class="btn-secondary" id="btn-dc-relaunch-admin" style="height:30px;font-size:12px;border-color:rgba(245,158,11,.4);color:#fde68a">Запустить от админа</button>
+            </div>
           </div>
 
           <div class="scard">
@@ -998,7 +1002,7 @@
             <div style="display:flex;align-items:center;gap:14px">
               <img src="assets/images/nexory-icon.png" style="width:52px;height:52px;border-radius:14px" alt="" />
               <div>
-                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.5.3</div>
+                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.5.4</div>
                 <div style="font-size:12.5px;color:var(--text-tertiary)">Rust + Tauri v2 · Локальная SQLite БД · Автообновление</div>
               </div>
             </div>

@@ -32,7 +32,7 @@ const NexoryStore = (() => {
     openSearch: 'Ctrl+K',
     startWave: 'W',
     toggleLyrics: 'Ctrl+L',
-    toggleQueue: 'Ctrl+Q',
+    toggleQueue: '',
     openSettings: 'Ctrl+Comma',
     toggleOverlay: 'Ctrl+O',
     alwaysOnTop: 'Ctrl+T',
@@ -53,16 +53,16 @@ const NexoryStore = (() => {
     // General
     language: 'ru',
     playlistAddPosition: 'start', // start | end
-    minimizeToTray: true,
+    minimizeToTray: false,
     startupMode: 'disabled', // disabled | track | queue
     unplugPause: true,
-    resourceSaver: 'background', // off | minimized | background
+    resourceSaver: 'minimized', // off | minimized | background
 
     // Audio & Queue Behavior
     waveMood: 'default',
     waveLanguage: 'any', // any | russian | not-russian
     waveDiversity: 'default', // default | favorite | discover
-    audioQuality: 'high', // low | medium | high | max
+    audioQuality: 'max', // low | medium | high | max
     gapless: true,
     ducking: false,
     queueSimilar: false,
@@ -71,7 +71,7 @@ const NexoryStore = (() => {
     autoCacheLiked: false,
     cacheMaxGb: 2,
 
-    // Appearance (1:1 Dotify settings)
+    // Appearance (User Stock Defaults)
     themeGroup: 'amoled',
     themeMode: 'dark', // dark | light | system
     adaptcover: false,
@@ -80,54 +80,54 @@ const NexoryStore = (() => {
     customFontPath: '',
     customFontName: '',
     customFonts: [],
-    fontSize: 15,
-    fontWeight: 'auto', // auto | 400 | 500 | 600 | 700
-    rounding: 'medium', // none | small | medium | large
+    fontSize: 14,
+    fontWeight: '600', // auto | 400 | 500 | 600 | 700
+    rounding: 'large', // none | small | medium | large
     showPlatforms: true,
     windowButtons: 'auto', // auto | windows | macos
-    scaleWindowed: 100, // 75 | 90 | 100 | 110 | 125
+    scaleWindowed: 90, // 75 | 90 | 100 | 110 | 125
     scaleFullscreen: 'auto', // auto | 75 | 90 | 100 | 110 | 125
-    glassBlur: 22,
-    glassOpacity: 82,
+    glassBlur: 10,
+    glassOpacity: 71,
 
     // Tabs & Search
     tabsPosition: 'left', // left | right | top | bottom | bottom_full | floating
     tabsPos: 'left',
-    tabsStyle: 'default', // default | compact | full | circle | floating
+    tabsStyle: 'circle', // default | compact | full | circle | floating
     adaptiveTabs: false,
     autohide: false,
     searchMode: 'top', // top | window
 
     // Player & Visualizer & Lyrics
-    seekStyle: 'classic',
+    seekStyle: 'waveform',
     fpMode: 'standard', // standard | large | vinyl
-    fpBgMode: 'blur', // blur | glow | dark | animated
+    fpBgMode: 'animated', // blur | glow | dark | animated
     fpViewMode: 'both', // both | cover | lyrics
-    fpVisualizer: true,
+    fpVisualizer: false,
     coverPosition: 'left', // left | right
     coverInCover: false,
     titleAlignment: 'left', // left | center | right
     showAvatars: true,
-    showNextTrack: true,
+    showNextTrack: false,
     showQueue: true,
     queueLayout: 'bottom', // bottom | left | right
     queueStyle: 'normal', // normal | expanded
-    visPlacement: 'strip', // off | strip | cover | slider
+    visPlacement: 'off', // off | strip | cover | slider
     visStyle: 'bars', // bars | wave | spectrum | dots | ring
     lyricsSyncMode: 'words', // words | lines
-    lyricsTextStyle: 'blur', // normal | scale | blur | cinematic | shift
+    lyricsTextStyle: 'normal', // normal | scale | blur | cinematic | shift
     lyricsAnimStyle: 'default', // default | wave | bounce | flip3d | blur | float | drift | fade | zoom
     lyricsFontSize: 'md', // sm | md | lg | xl
-    lyricsOffsetMs: 0,
+    lyricsOffsetMs: 200,
 
     // Mini-player
-    miniPreset: 'full', // full | rounded | hybrid | deck
+    miniPreset: 'custom', // full | rounded | hybrid | deck | custom
     miniBg: 'default', // default | cover | color
-    miniProgressLine: true,
-    miniProgressBg: false,
+    miniProgressLine: false,
+    miniProgressBg: true,
     miniProgressRing: false,
     miniCoverShape: 'default', // default | pill
-    miniBorderShape: 'default', // default | pill
+    miniBorderShape: 'pill', // default | pill
     miniStyle: 'capsule', // capsule | flush | minimal
     miniPosition: 'bottom', // bottom | top
 
@@ -135,7 +135,7 @@ const NexoryStore = (() => {
     fxCustomPresets: [],
     fxRememberTrack: false,
 
-    // Integrations & System
+    // Integrations & System (no personal tokens)
     discordEnabled: false,
     discordClientId: '',
     proxyUrl: '',
@@ -144,24 +144,24 @@ const NexoryStore = (() => {
       ...DEFAULT_KEYBINDS,
       toggle: 'MediaPlayPause',
     },
-    overlayMode: 'disabled',
-    overlayPos: 'bottom-right',
-    overlaySize: 100,
-    overlayBorder: 'default',
+    overlayMode: 'island',
+    overlayPos: 'top-right',
+    overlaySize: 110,
+    overlayBorder: 'pill',
     overlayFollow: false,
     overlay: {
-      enabled: false,
-      mode: 'disabled',
-      position: 'bottom-right',
-      opacity: 0.88,
-      size: 1.0,
-      border: 'default',
+      enabled: true,
+      mode: 'island',
+      position: 'top-right',
+      opacity: 0.92,
+      size: 1.1,
+      border: 'pill',
       follow: false,
       width: 340,
       height: 64,
     },
     wallpaperPath: '',
-    wallpaperBlur: 12,
+    wallpaperBlur: 13,
     wallpaperOpacity: 32,
     wallpaperDim: 0,
     customCss: '',

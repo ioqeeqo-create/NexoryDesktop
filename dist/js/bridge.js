@@ -77,6 +77,7 @@ window.NexoryDesktop = (() => {
     setProxy: (proxyUrl) => invoke('set_proxy', { proxyUrl: String(proxyUrl || '') }),
     testProxy: (proxyUrl) => invoke('test_proxy', { proxyUrl: String(proxyUrl || '') }),
     discordUpdate: (req) => invoke('discord_update', { req }),
+    relaunchAsAdmin: () => invoke('relaunch_as_admin'),
     setGlobalHotkeys: (bindings) => invoke('set_global_hotkeys', { bindings }),
     setOverlay: (cfg) => invoke('set_overlay', { cfg: cfg || {} }),
     setOverlayExpanded: (expanded) => invoke('set_overlay_expanded', { expanded: Boolean(expanded) }),
