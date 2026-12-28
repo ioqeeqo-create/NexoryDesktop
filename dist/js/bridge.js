@@ -91,6 +91,7 @@ window.NexoryDesktop = (() => {
     onMediaKey: (cb) => listen('media-key', cb),
     onTrayAction: (cb) => listen('tray-action', cb),
     onOverlayAction: (cb) => listen('overlay-action', cb),
+    onOverlayRequestSync: (cb) => listen('overlay-request-sync', cb),
     onAlwaysOnTop: (cb) => listen('always-on-top', cb),
     onFilesDropped: (cb) => listen('files-dropped', cb),
     onYandexOAuthToken: (cb) => listen('yandex-oauth-token', cb),

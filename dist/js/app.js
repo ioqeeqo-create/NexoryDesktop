@@ -4088,6 +4088,7 @@
       else if (act === 'toggle') togglePlayPause();
     });
 
+    NexoryDesktop.onOverlayRequestSync?.(() => pushOverlay(true));
     NexoryDesktop.onOverlayAction?.((payload) => {
       if (!payload || !payload.action) return;
       const { action, value } = payload;

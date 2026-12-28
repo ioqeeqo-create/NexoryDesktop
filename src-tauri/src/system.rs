@@ -233,17 +233,18 @@ fn compute_overlay_geometry(
         (0.0, 0.0, 1920.0, 0.0, 0.0, 1920.0, 1032.0)
     };
 
+    let pad_win = if mode == "fullscreen" { 0.0 } else { 20.0 };
     let (w, h) = match mode {
         "island" => {
-            let (bw, bh) = if expanded { (320.0, 136.0) } else { (248.0, 48.0) };
-            ((bw * scale).round(), (bh * scale).round())
+            let (bw, bh) = if expanded { (324.0, 140.0) } else { (254.0, 52.0) };
+            ((bw * scale + pad_win).round(), (bh * scale + pad_win).round())
         }
-        "docked" => ((320.0 * scale).round(), (44.0 * scale).round()),
+        "docked" => ((324.0 * scale + pad_win).round(), (48.0 * scale + pad_win).round()),
         "fullscreen" => (sw.round(), (72.0 * scale).round()),
         _ => {
-            let bw = cfg.w.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(340.0).clamp(220.0, 600.0);
-            let bh = cfg.h.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(68.0).clamp(44.0, 180.0);
-            ((bw * scale).round(), (bh * scale).round())
+            let bw = cfg.w.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(344.0).clamp(220.0, 600.0);
+            let bh = cfg.h.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(72.0).clamp(44.0, 180.0);
+            ((bw * scale + pad_win).round(), (bh * scale + pad_win).round())
         }
     };
 

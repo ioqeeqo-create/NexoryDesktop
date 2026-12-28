@@ -40,6 +40,38 @@ struct AppState {
     hotkeys: Mutex<HotkeyMap>,
 }
 
+fn sync_overlay_follow_now(app: &tauri::AppHandle) {
+    let Some(st) = app.try_state::<AppState>() else {
+        return;
+    };
+    if !*st.overlay_follow.lock().unwrap() {
+        return;
+    }
+    let Some(latest_cfg) = st.last_overlay_cfg.lock().unwrap().clone() else {
+        return;
+    };
+    if !latest_cfg.is_active() {
+        let _ = system::hide_overlay(app);
+        return;
+    }
+    let Some(main_win) = app.get_webview_window("main") else {
+        return;
+    };
+    let minimized = main_win.is_minimized().unwrap_or(false);
+    let visible = main_win.is_visible().unwrap_or(true);
+    let is_ov_vis = app
+        .get_webview_window("overlay")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    let should_show = minimized || !visible;
+    if should_show && !is_ov_vis {
+        let _ = system::apply_overlay(app, &latest_cfg);
+        let _ = app.emit_to("main", "overlay-request-sync", true);
+    } else if !should_show && is_ov_vis {
+        let _ = system::hide_overlay(app);
+    }
+}
+
 fn sync_overlay_follow(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -47,37 +79,13 @@ fn sync_overlay_follow(app: &tauri::AppHandle) {
     if !*state.overlay_follow.lock().unwrap() {
         return;
     }
-    let Some(cfg) = state.last_overlay_cfg.lock().unwrap().clone() else {
-        return;
-    };
-    if !cfg.is_active() {
-        return;
-    }
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Some(st) = app_handle.try_state::<AppState>() else {
-            return;
-        };
-        if !*st.overlay_follow.lock().unwrap() {
-            return;
-        }
-        let Some(latest_cfg) = st.last_overlay_cfg.lock().unwrap().clone() else {
-            return;
-        };
-        if !latest_cfg.is_active() {
-            let _ = system::hide_overlay(&app_handle);
-            return;
-        }
-        let Some(main_win) = app_handle.get_webview_window("main") else {
-            return;
-        };
-        let minimized = main_win.is_minimized().unwrap_or(false);
-        let visible = main_win.is_visible().unwrap_or(true);
-        if minimized || !visible {
-            let _ = system::apply_overlay(&app_handle, &latest_cfg);
-        } else {
-            let _ = system::hide_overlay(&app_handle);
-        }
+        // Windows updates HWND iconic/minimized state asynchronously after minimize/tray events
+        tokio::time::sleep(Duration::from_millis(140)).await;
+        sync_overlay_follow_now(&app_handle);
+        tokio::time::sleep(Duration::from_millis(260)).await;
+        sync_overlay_follow_now(&app_handle);
     });
 }
 
@@ -868,7 +876,9 @@ fn main() {
                         .collect();
                     let _ = window.emit("files-dropped", list);
                 }
-                WindowEvent::Resized(_) | WindowEvent::Moved(_) if window.label() == "main" => {
+                WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_)
+                    if window.label() == "main" =>
+                {
                     sync_overlay_follow(window.app_handle());
                 }
                 _ => {}
@@ -934,6 +944,15 @@ fn main() {
             let _ = gs.register(Shortcut::new(None, Code::MediaPlayPause));
             let _ = gs.register(Shortcut::new(None, Code::MediaTrackNext));
             let _ = gs.register(Shortcut::new(None, Code::MediaTrackPrevious));
+
+            // Reliable lightweight watcher for overlay_follow (catches Win+D, taskbar minimize, tray hide)
+            let watch_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    sync_overlay_follow_now(&watch_app);
+                }
+            });
 
             Ok(())
         })
