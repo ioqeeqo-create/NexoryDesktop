@@ -230,6 +230,36 @@ img { display: block; max-width: 100%; }
 .ico-tuning { -webkit-mask-image: url('../assets/icons/tuning-2-linear.svg'); mask-image: url('../assets/icons/tuning-2-linear.svg'); }
 .ico-down { -webkit-mask-image: url('../assets/icons/alt-arrow-down-linear.svg'); mask-image: url('../assets/icons/alt-arrow-down-linear.svg'); }
 .ico-download { -webkit-mask-image: url('../assets/icons/download-minimalistic-linear.svg'); mask-image: url('../assets/icons/download-minimalistic-linear.svg'); }
+.ico-play-linear { -webkit-mask-image: url('../assets/icons/play-linear.svg'); mask-image: url('../assets/icons/play-linear.svg'); }
+.ico-folder { -webkit-mask-image: url('../assets/icons/folder-linear.svg'); mask-image: url('../assets/icons/folder-linear.svg'); }
+.ico-folder-bold { -webkit-mask-image: url('../assets/icons/folder-bold.svg'); mask-image: url('../assets/icons/folder-bold.svg'); }
+.ico-search-bold { -webkit-mask-image: url('../assets/icons/magnifer-bold.svg'); mask-image: url('../assets/icons/magnifer-bold.svg'); }
+.ico-settings-bold { -webkit-mask-image: url('../assets/icons/settings-bold.svg'); mask-image: url('../assets/icons/settings-bold.svg'); }
+.ico-heart-bold { -webkit-mask-image: url('../assets/icons/heart-bold.svg'); mask-image: url('../assets/icons/heart-bold.svg'); }
+.ico-dislike { -webkit-mask-image: url('../assets/icons/dislike-linear.svg'); mask-image: url('../assets/icons/dislike-linear.svg'); }
+.ico-dislike-bold { -webkit-mask-image: url('../assets/icons/dislike-bold.svg'); mask-image: url('../assets/icons/dislike-bold.svg'); }
+.ico-volume { -webkit-mask-image: url('../assets/icons/volume-loud-linear.svg'); mask-image: url('../assets/icons/volume-loud-linear.svg'); }
+.ico-volume-mute { -webkit-mask-image: url('../assets/icons/volume-cross-linear.svg'); mask-image: url('../assets/icons/volume-cross-linear.svg'); }
+.ico-pip { -webkit-mask-image: url('../assets/icons/pip-2-linear.svg'); mask-image: url('../assets/icons/pip-2-linear.svg'); }
+.ico-add-circle { -webkit-mask-image: url('../assets/icons/add-circle-linear.svg'); mask-image: url('../assets/icons/add-circle-linear.svg'); }
+.ico-link { -webkit-mask-image: url('../assets/icons/link-minimalistic-2-linear.svg'); mask-image: url('../assets/icons/link-minimalistic-2-linear.svg'); }
+.ico-sort { -webkit-mask-image: url('../assets/icons/sort-from-top-to-bottom-linear.svg'); mask-image: url('../assets/icons/sort-from-top-to-bottom-linear.svg'); }
+.ico-history { -webkit-mask-image: url('../assets/icons/history-linear.svg'); mask-image: url('../assets/icons/history-linear.svg'); }
+.ico-pin { -webkit-mask-image: url('../assets/icons/pin-linear.svg'); mask-image: url('../assets/icons/pin-linear.svg'); }
+.ico-pin-bold { -webkit-mask-image: url('../assets/icons/pin-bold.svg'); mask-image: url('../assets/icons/pin-bold.svg'); }
+.ico-dots { -webkit-mask-image: url('../assets/icons/menu-dots-linear.svg'); mask-image: url('../assets/icons/menu-dots-linear.svg'); }
+.ico-headphones { -webkit-mask-image: url('../assets/icons/headphones-round-linear.svg'); mask-image: url('../assets/icons/headphones-round-linear.svg'); }
+.ico-database { -webkit-mask-image: url('../assets/icons/database-linear.svg'); mask-image: url('../assets/icons/database-linear.svg'); }
+.ico-link-round { -webkit-mask-image: url('../assets/icons/link-round-linear.svg'); mask-image: url('../assets/icons/link-round-linear.svg'); }
+.ico-global { -webkit-mask-image: url('../assets/icons/global-linear.svg'); mask-image: url('../assets/icons/global-linear.svg'); }
+.ico-keyboard { -webkit-mask-image: url('../assets/icons/keyboard-linear.svg'); mask-image: url('../assets/icons/keyboard-linear.svg'); }
+.ico-info { -webkit-mask-image: url('../assets/icons/info-circle-linear.svg'); mask-image: url('../assets/icons/info-circle-linear.svg'); }
+.ico-palette { -webkit-mask-image: url('../assets/icons/pallete-2-linear.svg'); mask-image: url('../assets/icons/pallete-2-linear.svg'); }
+.ico-play-circle { -webkit-mask-image: url('../assets/icons/play-circle-linear.svg'); mask-image: url('../assets/icons/play-circle-linear.svg'); }
+.ico-layers { -webkit-mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); mask-image: url('../assets/icons/layers-minimalistic-linear.svg'); }
+.ico-pen { -webkit-mask-image: url('../assets/icons/pen-new-square-linear.svg'); mask-image: url('../assets/icons/pen-new-square-linear.svg'); }
+.ico-music-lib { -webkit-mask-image: url('../assets/icons/music-library-2-linear.svg'); mask-image: url('../assets/icons/music-library-2-linear.svg'); }
+.ico-playlist { -webkit-mask-image: url('../assets/icons/playlist-minimalistic-2-linear.svg'); mask-image: url('../assets/icons/playlist-minimalistic-2-linear.svg'); }
 
 /* ===== 1:1 DOTIFY BORDERLESS WINDOW CONTROLS (Windows & macOS styles) ===== */
 .win-drag-strip {
@@ -1657,8 +1687,8 @@ body[data-mini-pos="top"] .toast {
 }
 .snav-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .snav-btn.active { background: var(--bg-selected); color: var(--text-primary); font-weight: 600; }
-.snav-btn svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; flex-shrink: 0; opacity: .78; }
-.snav-btn.active svg { opacity: 1; }
+.snav-btn svg, .snav-btn .ico { width: 17px; height: 17px; stroke: currentColor; stroke-width: 1.7; fill: none; flex-shrink: 0; opacity: .78; }
+.snav-btn.active svg, .snav-btn.active .ico { opacity: 1; }
 
 .settings-search-foot {
   padding: 10px;

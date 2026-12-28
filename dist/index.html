@@ -21,7 +21,7 @@
   <div class="win-drag-strip" id="win-drag-strip" data-tauri-drag-region></div>
   <div class="win-controls" id="win-controls">
     <button class="win-btn" id="win-pin-btn" title="Поверх всех окон (Ctrl+T)">
-      <svg viewBox="0 0 16 16"><path d="M9.5 2.5L13.5 6.5L11 8.2L10.5 11.2L8.2 9L4.5 12.7L3.3 11.5L7 7.8L4.8 5.5L7.8 5L9.5 2.5Z" stroke-linejoin="round"/></svg>
+      <span class="ico ico-xs ico-pin"></span>
     </button>
     <button class="win-btn" id="btn-win-min" title="Свернуть">
       <svg viewBox="0 0 16 16"><line x1="3" y1="8.5" x2="13" y2="8.5" /></svg>
@@ -78,8 +78,8 @@
 
       <div class="rail-mid">
         <button class="rail-btn" data-view="player" title="Плеер и Очередь">
-          <svg class="rail-svg-outline" viewBox="0 0 24 24"><polygon points="7 4 20 12 7 20 7 4" stroke-linejoin="round"/></svg>
-          <svg class="rail-svg-filled" viewBox="0 0 24 24"><polygon points="6 3.5 20.5 12 6 20.5 6 3.5" fill="currentColor" stroke="none"/></svg>
+          <span class="ico ico-play-linear rail-svg-outline"></span>
+          <span class="ico ico-play rail-svg-filled"></span>
           <span class="rail-label">Плеер</span>
         </button>
         <button class="rail-btn" id="rail-search-btn" title="Поиск (Ctrl+K)">
@@ -87,8 +87,8 @@
           <span class="rail-label">Поиск</span>
         </button>
         <button class="rail-btn" data-view="library" title="Медиатека">
-          <svg class="rail-svg-outline" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke-linejoin="round"/></svg>
-          <svg class="rail-svg-filled" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" fill="currentColor" stroke="none"/></svg>
+          <span class="ico ico-folder rail-svg-outline"></span>
+          <span class="ico ico-folder-bold rail-svg-filled"></span>
           <span class="rail-label">Медиатека</span>
         </button>
       </div>
@@ -172,7 +172,7 @@
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
                 </button>
                 <button class="cover-corner-btn dislike" id="np-btn-dislike" title="Не интересно">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+                  <span class="ico ico-sm ico-dislike"></span>
                 </button>
                 <button class="cover-corner-btn right" id="np-btn-like" title="Нравится">
                   <span class="ico ico-sm ico-heart" id="np-like-ico"></span>
@@ -212,15 +212,15 @@
 
                 <div class="np-vol-bar">
                   <button class="icon-action" id="np-btn-mute" title="Звук">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7" stroke-linecap="round"/></svg>
+                    <span class="ico ico-sm ico-volume" id="np-vol-ico"></span>
                   </button>
                   <input class="vol-slider" id="np-vol-slider" type="range" min="0" max="1" step="0.01" value="0.9" />
                   <button class="icon-action" id="np-btn-fx" title="AudioFX и Эквалайзер"><span class="ico ico-sm ico-tuning"></span></button>
                   <button class="icon-action" id="np-btn-lyrics" title="Караоке" style="font-weight:700;font-size:13px">T</button>
                   <button class="icon-action" id="np-btn-mini" title="Компактный мини-плеер">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
+                    <span class="ico ico-sm ico-pip"></span>
                   </button>
-                  <button class="icon-action" id="np-btn-menu" title="Меню трека">⋮</button>
+                  <button class="icon-action" id="np-btn-menu" title="Меню трека"><span class="ico ico-sm ico-dots"></span></button>
                 </div>
 
                 <div class="fp-next-preview hidden" id="np-next-preview" title="Перейти к следующему треку">
@@ -297,7 +297,7 @@
                 <span class="ico ico-sm ico-search"></span>
               </button>
               <button class="icon-action" id="btn-lib-sort" title="Сортировка">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M6 12h12M10 18h4" stroke-linecap="round"/></svg>
+                <span class="ico ico-sm ico-sort"></span>
               </button>
             </div>
           </div>
@@ -439,11 +439,11 @@
     <div class="dock-right">
       <div class="dock-right-pill" id="dock-right-pill">
         <button class="icon-action" id="btn-mute" title="Громкость (колесо мыши или клик)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M11 5L6 9H2v6h4l5 4V5z" stroke-linejoin="round"/><path d="M15.5 8.5a5 5 0 0 1 0 7" stroke-linecap="round"/><path d="M18.5 5.8a9 9 0 0 1 0 12.4" stroke-linecap="round" opacity=".5"/></svg>
+          <span class="ico ico-sm ico-volume" id="dock-vol-ico"></span>
         </button>
         <button class="icon-action" id="btn-dock-fx" title="AudioFX (E)"><span class="ico ico-sm ico-tuning"></span></button>
         <button class="icon-action" id="btn-dock-mini" title="Компактный мини-плеер">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg>
+          <span class="ico ico-sm ico-pip"></span>
         </button>
         <button class="icon-action" id="btn-dock-lyrics" title="Караоке текст" style="font-weight:700;font-size:13px">T</button>
       </div>
@@ -460,7 +460,7 @@
   <!-- Dotify Floating Volume Popover above Dock Right Pill -->
   <div class="dock-vol-popover" id="dock-vol-popover">
     <button class="icon-action" id="btn-mute-toggle" title="Отключить звук" style="width:26px;height:26px">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7" stroke-linecap="round"/></svg>
+      <span class="ico ico-sm ico-volume" id="pop-vol-ico"></span>
     </button>
     <input class="vol-slider" id="vol-slider" type="range" min="0" max="1" step="0.01" value="0.9" />
     <span class="dock-vol-pct" id="dock-vol-pct">90%</span>
@@ -490,7 +490,7 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
           </button>
           <button class="cover-corner-btn dislike" id="fp-btn-dislike" title="Не интересно">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+            <span class="ico ico-sm ico-dislike"></span>
           </button>
           <button class="cover-corner-btn right" id="fp-btn-like" title="Нравится">
             <span class="ico ico-sm ico-heart" id="fp-like-ico"></span>
@@ -635,20 +635,20 @@
           </div>
 
           <div class="settings-group-label" data-i18n="sg-app">Приложение</div>
-          <button class="snav-btn active" data-spane="general"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg><span>Общее</span></button>
-          <button class="snav-btn" data-spane="audio"><svg viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg><span>Аудио</span></button>
-          <button class="snav-btn" data-spane="storage"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg><span>Хранилище</span></button>
-          <button class="snav-btn" data-spane="integrations"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg><span>Интеграции</span></button>
-          <button class="snav-btn" data-spane="proxy"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Прокси</span></button>
-          <button class="snav-btn" data-spane="keybinds"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg><span>Клавиши</span></button>
-          <button class="snav-btn" data-spane="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span>О приложении</span></button>
+          <button class="snav-btn active" data-spane="general"><span class="ico ico-settings"></span><span>Общее</span></button>
+          <button class="snav-btn" data-spane="audio"><span class="ico ico-headphones"></span><span>Аудио</span></button>
+          <button class="snav-btn" data-spane="storage"><span class="ico ico-database"></span><span>Хранилище</span></button>
+          <button class="snav-btn" data-spane="integrations"><span class="ico ico-link-round"></span><span>Интеграции</span></button>
+          <button class="snav-btn" data-spane="proxy"><span class="ico ico-global"></span><span>Прокси</span></button>
+          <button class="snav-btn" data-spane="keybinds"><span class="ico ico-keyboard"></span><span>Клавиши</span></button>
+          <button class="snav-btn" data-spane="about"><span class="ico ico-info"></span><span>О приложении</span></button>
 
           <div class="settings-group-label" data-i18n="sg-ui">Интерфейс</div>
-          <button class="snav-btn" data-spane="look"><svg viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg><span>Вид</span></button>
-          <button class="snav-btn" data-spane="player"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg><span>Плеер</span></button>
-          <button class="snav-btn" data-spane="miniplayer"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="11" y="11" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/></svg><span>Мини плеер</span></button>
-          <button class="snav-btn" data-spane="overlay"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span>Оверлей</span></button>
-          <button class="snav-btn" data-spane="custom"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg><span>Кастом</span></button>
+          <button class="snav-btn" data-spane="look"><span class="ico ico-palette"></span><span>Вид</span></button>
+          <button class="snav-btn" data-spane="player"><span class="ico ico-play-circle"></span><span>Плеер</span></button>
+          <button class="snav-btn" data-spane="miniplayer"><span class="ico ico-pip"></span><span>Мини плеер</span></button>
+          <button class="snav-btn" data-spane="overlay"><span class="ico ico-layers"></span><span>Оверлей</span></button>
+          <button class="snav-btn" data-spane="custom"><span class="ico ico-pen"></span><span>Кастом</span></button>
         </div>
         <div class="settings-search-foot">
           <div class="settings-search-box">

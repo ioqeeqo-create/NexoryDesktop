@@ -1472,7 +1472,7 @@
     const liked = isLiked(currentTrack());
     for (const [btnId, icoId] of [['btn-dock-like', 'dock-like-ico'], ['np-btn-like', 'np-like-ico'], ['fp-btn-like', 'fp-like-ico']]) {
       $(btnId)?.classList.toggle('liked', liked);
-      if ($(icoId)) $(icoId).className = `ico ico-sm ${liked ? 'ico-heart' : 'ico-heart-broken'}`;
+      if ($(icoId)) $(icoId).className = `ico ico-sm ${liked ? 'ico-heart-bold' : 'ico-heart'}`;
     }
   }
 
@@ -2205,6 +2205,10 @@
     if ($('vol-slider')) $('vol-slider').value = nv;
     if ($('np-vol-slider')) $('np-vol-slider').value = nv;
     if ($('dock-vol-pct')) $('dock-vol-pct').textContent = `${Math.round(nv * 100)}%`;
+    const vCls = `ico ico-sm ${nv <= 0.001 ? 'ico-volume-mute' : 'ico-volume'}`;
+    if ($('dock-vol-ico')) $('dock-vol-ico').className = vCls;
+    if ($('np-vol-ico')) $('np-vol-ico').className = vCls;
+    if ($('pop-vol-ico')) $('pop-vol-ico').className = vCls;
     pushOverlay(false);
   }
 
@@ -2616,6 +2620,11 @@
     window.addEventListener('resize', () => {
       clearTimeout(resizeScaleTimer);
       resizeScaleTimer = setTimeout(() => applyZoomScale(), 120);
+    });
+
+    // Suppress default WebView2 browser context menu outside text inputs (1:1 native desktop feel)
+    document.addEventListener('contextmenu', (e) => {
+      if (!e.target.closest('input, textarea, [contenteditable="true"]')) e.preventDefault();
     });
 
     // Close context menu, lyrics popover & volume popover on outside click
