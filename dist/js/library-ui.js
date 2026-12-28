@@ -782,8 +782,6 @@ window.NexoryLibraryUI = (() => {
     if (libTab === 'all' || libTab === 'playlists') {
       const favTracks = (cfg.likes || []).filter(matchTrack);
       const offlineTracks = getOfflineTracks(cfg).filter(matchTrack);
-      const dislikeTracks = (cfg.dislikes || []).filter(matchTrack);
-      const recentTracks = (cfg.recent || []).filter(matchTrack);
 
       if (matchText('Мне нравится Любимые')) {
         cards.push(`
@@ -808,31 +806,6 @@ window.NexoryLibraryUI = (() => {
             <div class="lib-card-title">Локальные / Офлайн</div>
             <div class="lib-card-sub">Файлы и кеш</div>
             <div class="lib-card-count">${offlineTracks.length} треков</div>
-          </div>`);
-      }
-
-      if (matchText('Дизлайки Не интересно')) {
-        cards.push(`
-          <div class="lib-card" data-open-builtin="dislikes">
-            <div class="lib-card-art dislike-art">
-              <span class="ico ico-xl ico-heart-broken"></span>
-            </div>
-            <div class="lib-card-title">Дизлайки</div>
-            <div class="lib-card-sub">Скрытые из волны</div>
-            <div class="lib-card-count">${dislikeTracks.length} треков</div>
-          </div>`);
-      }
-
-      if (matchText('Недавнее История Прослушано')) {
-        cards.push(`
-          <div class="lib-card" data-open-builtin="recent">
-            <div class="lib-card-art">
-              ${HISTORY_SVG}
-              <button class="lib-card-hover-play" data-builtin-play="recent" title="Слушать"><span class="ico ico-sm ico-play"></span></button>
-            </div>
-            <div class="lib-card-title">Недавнее</div>
-            <div class="lib-card-sub">История прослушиваний</div>
-            <div class="lib-card-count">${recentTracks.length} треков</div>
           </div>`);
       }
 

@@ -893,9 +893,6 @@
     const sleepBtn = $('btn-dock-sleep');
     if (sleepBtn) sleepBtn.onclick = openSleepTimer;
 
-    const statsBtn = $('rail-stats-btn');
-    if (statsBtn) statsBtn.onclick = openStatsModal;
-
     const quoteBtn = $('btn-ly-quote-card');
     if (quoteBtn) {
       quoteBtn.onclick = () => {

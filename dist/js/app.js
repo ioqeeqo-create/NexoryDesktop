@@ -606,18 +606,56 @@
     }
   }
 
+  function pickTasteSeeds(cfg) {
+    const history = [...(cfg.recent || []), ...(cfg.likes || [])];
+    const artistFreq = new Map();
+    for (const t of history) {
+      const a = String(t?.artist || '').split(',')[0].trim().toLowerCase();
+      if (a && a !== '—') artistFreq.set(a, (artistFreq.get(a) || 0) + 1);
+    }
+    const candidates = history
+      .filter((t) => t && t.source === 'yandex' && t.id)
+      .sort((a, b) => {
+        const fa = artistFreq.get(String(a.artist || '').split(',')[0].trim().toLowerCase()) || 0;
+        const fb = artistFreq.get(String(b.artist || '').split(',')[0].trim().toLowerCase()) || 0;
+        return fb - fa;
+      });
+
+    const seeds = [];
+    const seenArtists = new Set();
+    for (const t of candidates) {
+      const a = String(t.artist || '').split(',')[0].trim().toLowerCase();
+      if (a && seenArtists.has(a)) continue;
+      if (a) seenArtists.add(a);
+      seeds.push(t);
+      if (seeds.length >= 3) break;
+    }
+    return seeds;
+  }
+
   async function prefetchHomeData() {
-    if (!NexoryStore.get().yandexToken) {
+    const cfg = NexoryStore.get();
+    if (!cfg.yandexToken) {
       st.ymReleases = [];
       st.ymCharts = [];
+      st.forYouTracks = [];
+      st.similarTracks = [];
+      st.similarSeeds = [];
       renderHomeSections();
       return;
     }
-    const [waveRes, relRes, chartRes] = await Promise.allSettled([
+
+    const seeds = pickTasteSeeds(cfg);
+    st.similarSeeds = seeds.slice(0, 2);
+
+    const [waveRes, relRes, chartRes, seed1Res, seed2Res] = await Promise.allSettled([
       NexoryApi.waveFetch(),
       NexoryApi.fetchYmNewReleases(),
       NexoryApi.fetchYmCharts(),
+      seeds[0] ? NexoryApi.fetchWaveByTrack(seeds[0]) : Promise.resolve([]),
+      seeds[1] ? NexoryApi.fetchWaveByTrack(seeds[1]) : Promise.resolve([]),
     ]);
+
     if (waveRes.status === 'fulfilled' && waveRes.value?.length) {
       st.waveTracks = filterNonDisliked(waveRes.value);
     }
@@ -627,6 +665,40 @@
     if (chartRes.status === 'fulfilled' && Array.isArray(chartRes.value)) {
       st.ymCharts = chartRes.value;
     }
+
+    const recentTopKeys = new Set((cfg.recent || []).slice(0, 12).map((t) => trackKey(t)));
+    const s1 = seed1Res.status === 'fulfilled' ? filterNonDisliked(seed1Res.value || []) : [];
+    const s2 = seed2Res.status === 'fulfilled' ? filterNonDisliked(seed2Res.value || []) : [];
+
+    // Interleave personalized seed tracks + fresh wave tracks for "Для вас"
+    const dedup = (arr, skipRecent = false) => {
+      const seen = new Set();
+      const out = [];
+      for (const t of arr) {
+        if (!t?.id) continue;
+        const k = trackKey(t);
+        if (seen.has(k)) continue;
+        if (skipRecent && recentTopKeys.has(k)) continue;
+        seen.add(k);
+        out.push(t);
+      }
+      return out;
+    };
+
+    const interleavedSeeds = [];
+    const maxLen = Math.max(s1.length, s2.length);
+    for (let i = 0; i < maxLen; i++) {
+      if (s1[i]) interleavedSeeds.push(s1[i]);
+      if (s2[i]) interleavedSeeds.push(s2[i]);
+    }
+
+    const personalized = dedup([...interleavedSeeds, ...st.waveTracks], true);
+    st.forYouTracks = (personalized.length >= 4 ? personalized : dedup([...interleavedSeeds, ...st.waveTracks], false)).slice(0, 16);
+
+    const forYouKeys = new Set(st.forYouTracks.slice(0, 8).map((t) => trackKey(t)));
+    const similarRaw = dedup([...s2, ...s1, ...st.waveTracks.slice(4)], true).filter((t) => !forYouKeys.has(trackKey(t)));
+    st.similarTracks = (similarRaw.length >= 4 ? similarRaw : dedup([...interleavedSeeds, ...st.waveTracks], false)).slice(0, 14);
+
     renderHomeSections();
   }
 
@@ -673,16 +745,17 @@
       }).join('');
     }
 
-    const pool = st.waveTracks.length ? st.waveTracks : (cfg.localTracks.length ? cfg.localTracks : (cfg.likes.length ? cfg.likes : cfg.recent));
-    const first = pool.slice(0, 14);
+    const fallbackPool = st.waveTracks.length ? st.waveTracks : (cfg.localTracks.length ? cfg.localTracks : (cfg.likes.length ? cfg.likes : cfg.recent));
+    const first = (st.forYouTracks?.length ? st.forYouTracks : fallbackPool).slice(0, 14);
     $('sec-releases').classList.toggle('hidden', !first.length);
     if (first.length) $('home-releases-row').innerHTML = first.map((t, i) => coverCardHtml(t, 'rel', i)).join('');
 
-    const second = pool.length > 10 ? pool.slice(8, 22) : (cfg.likes || []).slice(0, 14);
+    const second = (st.similarTracks?.length ? st.similarTracks : (fallbackPool.length > 10 ? fallbackPool.slice(8, 22) : (cfg.likes || []).slice(0, 14))).slice(0, 14);
     $('sec-similar').classList.toggle('hidden', !second.length);
     if (second.length) {
       const artists = [];
-      for (const t of (cfg.recent || []).concat(second)) {
+      const seedPool = (st.similarSeeds?.length ? st.similarSeeds : (cfg.recent || []).concat(second));
+      for (const t of seedPool) {
         const a = (t.artist || '').split(',')[0].trim();
         if (a && a !== '—' && !artists.some((x) => x.name === a)) artists.push({ name: a, cover: t.cover });
         if (artists.length >= 2) break;
@@ -729,9 +802,9 @@
 
   function getHomeCardTrackList(group) {
     const cfg = NexoryStore.get();
-    const pool = st.waveTracks.length ? st.waveTracks : (cfg.localTracks.length ? cfg.localTracks : (cfg.likes.length ? cfg.likes : cfg.recent));
-    if (group === 'rel') return pool.slice(0, 14);
-    if (group === 'sim') return pool.length > 10 ? pool.slice(8, 22) : (cfg.likes || []).slice(0, 14);
+    const fallbackPool = st.waveTracks.length ? st.waveTracks : (cfg.localTracks.length ? cfg.localTracks : (cfg.likes.length ? cfg.likes : cfg.recent));
+    if (group === 'rel') return (st.forYouTracks?.length ? st.forYouTracks : fallbackPool).slice(0, 14);
+    if (group === 'sim') return (st.similarTracks?.length ? st.similarTracks : (fallbackPool.length > 10 ? fallbackPool.slice(8, 22) : (cfg.likes || []).slice(0, 14))).slice(0, 14);
     if (group === 'ymrel') return st.ymReleases;
     if (group === 'chart') return st.ymCharts;
     return [];
