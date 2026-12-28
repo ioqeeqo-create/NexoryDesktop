@@ -91,8 +91,9 @@
           <span class="ico ico-folder-bold rail-svg-filled"></span>
           <span class="rail-label">Медиатека</span>
         </button>
-        <button class="rail-btn" id="rail-rooms-btn" title="Слушать вместе (Комнаты)">
-          <span class="ico ico-users"></span>
+        <button class="rail-btn" id="rail-rooms-btn" data-view="rooms" title="Слушать вместе (Комнаты)">
+          <span class="ico ico-users rail-svg-outline"></span>
+          <span class="ico ico-users-bold rail-svg-filled"></span>
           <span class="rail-label">Комнаты</span>
           <span class="room-live-dot"></span>
         </button>
@@ -395,6 +396,9 @@
           <div class="track-list" id="detail-tracks"></div>
         </div>
       </section>
+
+      <!-- ===== VIEW 6: LISTEN-TOGETHER ROOMS ===== -->
+      <section class="view" id="view-rooms"></section>
     </main>
   </div>
 
@@ -483,13 +487,16 @@
     <div class="fp-large-bleed" id="fp-large-bleed"></div>
 
     <div class="fp-top-bar" data-tauri-drag-region>
-      <div class="fp-top-tools">
-        <button class="fp-tool-btn" id="btn-fp-mode" title="Режим обложки">Стандартный</button>
-        <button class="fp-tool-btn" id="btn-fp-bg" title="Режим фона">Фон: Анимированный</button>
-        <button class="fp-tool-btn" id="btn-fp-lyrics" title="Текст песни (Ctrl+L)">T Текст</button>
-        <button class="fp-tool-btn" id="btn-fp-fx" title="AudioFX и эквалайзер (E)"><span class="ico ico-xs ico-tuning"></span>FX</button>
-        <button class="fp-tool-btn" id="btn-fp-cache" title="Сохранить в офлайн-кэш"><span class="ico ico-xs ico-download"></span>Кэш</button>
-        <button class="fp-tool-btn" id="btn-fp-queue" title="Очередь треков (Ctrl+Q)">Очередь</button>
+      <div class="fp-top-tools-wrap" id="fp-top-tools-wrap">
+        <div class="fp-top-tools-hint" aria-hidden="true">•••</div>
+        <div class="fp-top-tools">
+          <button class="fp-tool-btn" id="btn-fp-mode" title="Режим обложки">Стандартный</button>
+          <button class="fp-tool-btn" id="btn-fp-bg" title="Режим фона">Фон: Анимированный</button>
+          <button class="fp-tool-btn" id="btn-fp-lyrics" title="Текст песни (Ctrl+L)">T Текст</button>
+          <button class="fp-tool-btn" id="btn-fp-fx" title="AudioFX и эквалайзер (E)"><span class="ico ico-xs ico-tuning"></span>FX</button>
+          <button class="fp-tool-btn" id="btn-fp-cache" title="Сохранить в офлайн-кэш"><span class="ico ico-xs ico-download"></span>Кэш</button>
+          <button class="fp-tool-btn" id="btn-fp-queue" title="Очередь треков (Ctrl+Q)">Очередь</button>
+        </div>
       </div>
       <button class="fp-close-btn" id="btn-fp-close" title="Свернуть плеер (Esc)">
         <span class="ico ico-down"></span>
@@ -561,18 +568,15 @@
       </aside>
     </div>
 
-    <!-- Bottom Volume Bar (1:1 Dotify: sleek volume line that expands into volume slider on hover/wheel) -->
-    <div class="fp-bottom-zone" id="fp-bottom-zone" title="Громкость (крутите колёсико или тяните)">
-      <div class="fp-vol-dock" id="fp-vol-dock">
-        <button class="icon-action" id="fp-vol-mute" title="Отключить звук" style="width:26px;height:26px;color:#fff">
-          <span class="ico ico-sm ico-volume" id="fp-vol-ico"></span>
-        </button>
-        <input class="vol-slider fp-vol-slider" id="fp-vol-slider" type="range" min="0" max="1" step="0.01" value="0.65" />
-        <span class="fp-vol-pct" id="fp-vol-pct">65%</span>
-      </div>
-      <div class="fp-bottom-pill" id="fp-bottom-pill">
+    <!-- Bottom Inline Volume Strip (1:1 Dotify: drag/click/wheel directly on the bar itself, no separate popup!) -->
+    <div class="fp-bottom-zone" id="fp-bottom-zone" title="Громкость: тяните полоску или крутите колёсико">
+      <button class="fp-vol-inline-mute" id="fp-vol-mute" title="Отключить звук">
+        <span class="ico ico-xs ico-volume" id="fp-vol-ico"></span>
+      </button>
+      <div class="fp-bottom-pill" id="fp-bottom-pill" role="slider" aria-label="Громкость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="65">
         <div class="fp-bottom-pill-fill" id="fp-vol-pill-fill" style="width:65%"></div>
       </div>
+      <span class="fp-vol-pct" id="fp-vol-pct">65%</span>
     </div>
   </section>
 

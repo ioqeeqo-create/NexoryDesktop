@@ -712,6 +712,7 @@
     if (name === 'home') renderHomeSections();
     if (name === 'player') renderMainPlayerQueue();
     if (name === 'library') renderLibrary();
+    if (name === 'rooms') window.NexoryRooms?.onViewActivated?.();
     if (name === 'search') {
       const hasAny = (st.searchData.tracks?.length || st.searchData.albums?.length || st.searchData.artists?.length || st.searchData.playlists?.length) > 0;
       $('win-search-empty').classList.toggle('hidden', hasAny);
@@ -1451,6 +1452,8 @@
         return;
       }
 
+      if (window.NexoryRooms?.handleLocalNext?.(fromEnded)) return;
+
       const cfg = NexoryStore.get();
       let nextIdx;
       if (st.shuffle && st.queue.length > 1) {
@@ -1525,6 +1528,7 @@
   }
 
   function prevTrack() {
+    if (window.NexoryRooms?.handleLocalPrev?.()) return;
     if (!st.queue.length) return;
     const a = activeAudio();
     if (a.currentTime > 3) {
@@ -2388,6 +2392,7 @@
     if ($('dock-vol-pct')) $('dock-vol-pct').textContent = `${pct}%`;
     if ($('fp-vol-pct')) $('fp-vol-pct').textContent = `${pct}%`;
     if ($('fp-vol-pill-fill')) $('fp-vol-pill-fill').style.width = `${pct}%`;
+    if ($('fp-bottom-pill')) $('fp-bottom-pill').setAttribute('aria-valuenow', String(pct));
     const vCls = `ico ico-sm ${nv <= 0.001 ? 'ico-volume-mute' : 'ico-volume'}`;
     if ($('dock-vol-ico')) $('dock-vol-ico').className = vCls;
     if ($('np-vol-ico')) $('np-vol-ico').className = vCls;
@@ -2532,6 +2537,10 @@
         getCurrentTrack: () => currentTrack(),
         getActiveAudio: () => activeAudio(),
         getQueue: () => st.queue || [],
+        searchTracks: async (q, src) => {
+          const res = await NexoryApi.search(q, src || 'yandex');
+          return res?.tracks || [];
+        },
         playRemoteTrack: async (remoteTrack, seekSec, shouldPlay) => {
           if (!remoteTrack?.id) return;
           st.isWaveQueue = false;
@@ -2547,6 +2556,7 @@
           if (playing && a.paused) a.play().catch(() => {});
           else if (!playing && !a.paused) a.pause();
         },
+        switchView: (name) => switchView(name),
         toast,
       });
     }
@@ -3448,7 +3458,7 @@
       }
     });
 
-    // Full-player bottom volume bar + wheel control
+    // Full-player inline bottom volume strip (drag/click directly on the bar + wheel + mute)
     let fpVolRevealTimer = null;
     const revealFpVol = () => {
       const z = $('fp-bottom-zone');
@@ -3457,12 +3467,40 @@
       clearTimeout(fpVolRevealTimer);
       fpVolRevealTimer = setTimeout(() => z.classList.remove('vol-active'), 1400);
     };
-    if ($('fp-vol-slider')) {
-      $('fp-vol-slider').oninput = (e) => { setVolumeLevel(e.target.value); revealFpVol(); };
+    const fpPill = $('fp-bottom-pill');
+    const fpZone = $('fp-bottom-zone');
+    if (fpPill && fpZone) {
+      let draggingVol = false;
+      const applyVolFromPointer = (clientX) => {
+        const rect = fpPill.getBoundingClientRect();
+        if (!rect.width) return;
+        const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        setVolumeLevel(ratio);
+        revealFpVol();
+      };
+      fpPill.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        draggingVol = true;
+        fpZone.classList.add('dragging');
+        try { fpPill.setPointerCapture(e.pointerId); } catch {}
+        applyVolFromPointer(e.clientX);
+      });
+      fpPill.addEventListener('pointermove', (e) => {
+        if (!draggingVol) return;
+        applyVolFromPointer(e.clientX);
+      });
+      const stopDrag = (e) => {
+        if (!draggingVol) return;
+        draggingVol = false;
+        fpZone.classList.remove('dragging');
+        try { fpPill.releasePointerCapture(e.pointerId); } catch {}
+      };
+      fpPill.addEventListener('pointerup', stopDrag);
+      fpPill.addEventListener('pointercancel', stopDrag);
     }
-    if ($('fp-vol-mute')) $('fp-vol-mute').onclick = () => { toggleMute(); revealFpVol(); };
-    if ($('fp-bottom-zone')) {
-      $('fp-bottom-zone').addEventListener('wheel', (e) => {
+    if ($('fp-vol-mute')) $('fp-vol-mute').onclick = (e) => { e.stopPropagation(); toggleMute(); revealFpVol(); };
+    if (fpZone) {
+      fpZone.addEventListener('wheel', (e) => {
         e.preventDefault();
         const cur = typeof AudioFX.getMasterVolume === 'function' ? AudioFX.getMasterVolume() : 0.65;
         const step = e.deltaY < 0 ? 0.05 : -0.05;
