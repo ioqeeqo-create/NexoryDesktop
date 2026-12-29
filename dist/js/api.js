@@ -298,6 +298,40 @@ const NexoryStore = (() => {
     merged.localFolders = snap?.localFolders || [];
     merged.cachedTracks = snap?.cachedTracks || [];
 
+    const port = await window.NexoryDesktop.getProxyPort().catch(() => 0);
+    if (port) {
+      window.__nexoryProxyPort = port;
+      const fixSavedCover = (u) => {
+        if (!u || typeof u !== 'string') return u;
+        const mLocal = u.match(/^http:\/\/127\.0\.0\.1:\d+\/img\?u=(.+)$/);
+        if (mLocal) return `http://127.0.0.1:${port}/img?u=${mLocal[1]}`;
+        if (/^https?:\/\/[^/]*sndcdn\.com\//i.test(u)) {
+          const hi = u.replace('-large.', '-t500x500.');
+          return `http://127.0.0.1:${port}/img?u=${encodeURIComponent(hi)}`;
+        }
+        return u;
+      };
+      const fixList = (arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const it of arr) {
+          if (!it || typeof it !== 'object') continue;
+          if (it.cover) it.cover = fixSavedCover(it.cover);
+          if (it.avatar) it.avatar = fixSavedCover(it.avatar);
+        }
+      };
+      fixList(merged.likes);
+      fixList(merged.recent);
+      fixList(merged.subscribedArtists);
+      for (const pl of (merged.playlists || [])) {
+        if (pl?.cover) pl.cover = fixSavedCover(pl.cover);
+        fixList(pl?.tracks);
+      }
+      if (merged.lastSession?.queue) fixList(merged.lastSession.queue);
+      for (const lt of merged.localTracks) {
+        if (lt.coverPath) lt.cover = `http://127.0.0.1:${port}/asset?path=${encodeURIComponent(lt.coverPath)}`;
+      }
+    }
+
     cache = merged;
     if (kv.audioFx && window.AudioFX) {
       window.AudioFX.load(safeParse(kv.audioFx, null));
@@ -385,6 +419,7 @@ const NexoryStore = (() => {
     // Resolve local cover URLs through proxy
     const port = await window.NexoryDesktop.getProxyPort().catch(() => 0);
     if (port) {
+      window.__nexoryProxyPort = port;
       for (const lt of cache.localTracks) {
         if (lt.coverPath) {
           lt.cover = `http://127.0.0.1:${port}/asset?path=${encodeURIComponent(lt.coverPath)}`;
@@ -406,6 +441,7 @@ const NexoryStore = (() => {
     mapLocalTrack,
   };
 })();
+window.NexoryStore = NexoryStore;
 
 // ===== INDEPENDENT SOURCE ADAPTERS (YANDEX / VK / SOUNDCLOUD / DEEZER / LOCAL) =====
 const NexoryApi = (() => {
@@ -1089,6 +1125,20 @@ const NexoryApi = (() => {
     _cachedCid: '',
     _fallbackCids: ['KKzJxmw11tYpCs6T24P4uUYhqmjalG6M'],
 
+    _art(raw) {
+      const s = String(raw || '').trim();
+      if (!s) return null;
+      const hi = s.replace('-large.', '-t500x500.');
+      const port = Number(window.__nexoryProxyPort || 0);
+      if (port > 0 && /sndcdn\.com\//i.test(hi)) {
+        return `http://127.0.0.1:${port}/img?u=${encodeURIComponent(hi)}`;
+      }
+      if (/sndcdn\.com\//i.test(hi)) {
+        return `https://wsrv.nl/?url=${encodeURIComponent(hi)}&w=300&h=300&fit=cover&output=webp&q=68`;
+      }
+      return hi;
+    },
+
     _mapTrack(t) {
       const rawArt = t.artwork_url || t.user?.avatar_url || '';
       return {
@@ -1098,7 +1148,7 @@ const NexoryApi = (() => {
         artist: t.user?.username || t.publisher_metadata?.artist || '—',
         artistId: t.user?.id != null ? String(t.user.id) : '',
         album: t.genre || '',
-        cover: rawArt ? rawArt.replace('-large.', '-t500x500.') : null,
+        cover: soundcloud._art(rawArt),
         durationMs: Number(t.duration || t.full_duration || 0),
         playCount: Number(t.playback_count || 0),
         scTranscoding: t.media?.transcodings || [],
@@ -1219,8 +1269,8 @@ const NexoryApi = (() => {
         id: String(u.id),
         source: 'soundcloud',
         name: u.username || u.full_name || 'Исполнитель',
-        avatar: u.avatar_url ? u.avatar_url.replace('-large.', '-t500x500.') : null,
-        cover: u.avatar_url ? u.avatar_url.replace('-large.', '-t500x500.') : null,
+        avatar: soundcloud._art(u.avatar_url),
+        cover: soundcloud._art(u.avatar_url),
         followers: Number(u.followers_count || 0),
         verified: Boolean(u.verified),
       }));
@@ -1230,7 +1280,7 @@ const NexoryApi = (() => {
         title: a.title || 'Альбом',
         artist: a.user?.username || '—',
         year: a.release_date ? String(a.release_date).slice(0, 4) : (a.created_at ? String(a.created_at).slice(0, 4) : ''),
-        cover: (a.artwork_url || a.tracks?.[0]?.artwork_url || a.user?.avatar_url || '').replace('-large.', '-t500x500.') || null,
+        cover: soundcloud._art(a.artwork_url || a.tracks?.[0]?.artwork_url || a.user?.avatar_url),
         trackCount: Number(a.track_count || a.tracks?.length || 0),
       }));
       const playlists = plCol.filter((p) => p && p.id).map((p) => ({
@@ -1239,7 +1289,7 @@ const NexoryApi = (() => {
         title: p.title || 'Плейлист',
         artist: p.user?.username || 'SoundCloud',
         trackCount: Number(p.track_count || p.tracks?.length || 0),
-        cover: (p.artwork_url || p.tracks?.[0]?.artwork_url || p.user?.avatar_url || '').replace('-large.', '-t500x500.') || null,
+        cover: soundcloud._art(p.artwork_url || p.tracks?.[0]?.artwork_url || p.user?.avatar_url),
       }));
       return { tracks, albums, artists, playlists };
     },
@@ -1259,7 +1309,7 @@ const NexoryApi = (() => {
       const tracks = rawTracks.map((t) => hydratedMap.get(String(t.id)) || t).filter((t) => t && t.title).map((t) => soundcloud._mapTrack(t));
       return {
         title: pl.title || 'Плейлист SoundCloud',
-        cover: (pl.artwork_url || tracks.find((x) => x.cover)?.cover || '').replace('-large.', '-t500x500.') || null,
+        cover: soundcloud._art(pl.artwork_url) || tracks.find((x) => x.cover)?.cover || null,
         tracks,
       };
     },
@@ -1284,22 +1334,22 @@ const NexoryApi = (() => {
         title: a.title || 'Альбом',
         artist: u.username || '—',
         year: a.release_date ? String(a.release_date).slice(0, 4) : (a.created_at ? String(a.created_at).slice(0, 4) : ''),
-        cover: (a.artwork_url || a.user?.avatar_url || '').replace('-large.', '-t500x500.') || null,
+        cover: soundcloud._art(a.artwork_url || a.user?.avatar_url),
         trackCount: Number(a.track_count || 0),
       }));
       const related = (relRes.status === 'fulfilled' ? (relRes.value?.json?.collection || []) : []).map((ru) => ({
         id: String(ru.id),
         source: 'soundcloud',
         name: ru.username || 'Исполнитель',
-        avatar: ru.avatar_url ? ru.avatar_url.replace('-large.', '-t500x500.') : null,
-        cover: ru.avatar_url ? ru.avatar_url.replace('-large.', '-t500x500.') : null,
+        avatar: soundcloud._art(ru.avatar_url),
+        cover: soundcloud._art(ru.avatar_url),
         followers: Number(ru.followers_count || 0),
       }));
       return {
         id: String(u.id),
         source: 'soundcloud',
         name: u.username || u.full_name || 'Исполнитель',
-        avatar: u.avatar_url ? u.avatar_url.replace('-large.', '-t500x500.') : null,
+        avatar: soundcloud._art(u.avatar_url),
         verified: Boolean(u.verified),
         stats: { listeners: 0, followers: Number(u.followers_count || 0) },
         counts: { tracks: Number(u.track_count || popular.length), albums: allAlbums.length },
@@ -2110,3 +2160,4 @@ const NexoryApi = (() => {
     parseLrc,
   };
 })();
+window.NexoryApi = NexoryApi;

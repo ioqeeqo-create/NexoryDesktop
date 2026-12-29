@@ -27,7 +27,9 @@ impl AudioProxy {
             .map_err(|e| format!("Audio proxy bind failed: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let streams = Arc::new(Mutex::new(HashMap::<String, StreamEntry>::new()));
+        let img_cache = Arc::new(Mutex::new(HashMap::<String, (String, Vec<u8>)>::new()));
         let streams_bg = streams.clone();
+        let img_cache_bg = img_cache.clone();
         let http_bg = http.clone();
         let nopool_bg = http_nopool.clone();
 
@@ -35,10 +37,11 @@ impl AudioProxy {
             loop {
                 if let Ok((sock, _)) = listener.accept().await {
                     let st = streams_bg.clone();
+                    let ic = img_cache_bg.clone();
                     let hc = http_bg.clone();
                     let np = nopool_bg.clone();
                     tokio::spawn(async move {
-                        let _ = handle_conn(sock, st, hc, np, port).await;
+                        let _ = handle_conn(sock, st, ic, hc, np, port).await;
                     });
                 }
             }
@@ -306,6 +309,7 @@ async fn fetch_segment_chunked(
 async fn handle_conn(
     mut sock: TcpStream,
     streams: Arc<Mutex<HashMap<String, StreamEntry>>>,
+    img_cache: Arc<Mutex<HashMap<String, (String, Vec<u8>)>>>,
     http: Arc<RwLock<reqwest::Client>>,
     http_nopool: Arc<RwLock<reqwest::Client>>,
     port: u16,
@@ -551,6 +555,75 @@ async fn handle_conn(
             Ok((ctype, bytes)) => {
                 let hdr = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=300\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                if !method.eq_ignore_ascii_case("HEAD") {
+                    let _ = sock.write_all(&bytes).await;
+                }
+            }
+            Err(e) => {
+                write_simple(&mut sock, "502 Bad Gateway", e.as_bytes()).await;
+            }
+        }
+        return Ok(());
+    }
+
+    if target.starts_with("/img?") {
+        let img_url = match parse_query_param(target, "u") {
+            Some(u) if u.starts_with("http://") || u.starts_with("https://") => u,
+            _ => {
+                write_simple(&mut sock, "400 Bad Request", b"missing url").await;
+                return Ok(());
+            }
+        };
+        // Instant hit from in-memory image cache (drop MutexGuard before .await!)
+        let cached_img = img_cache
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(&img_url).cloned());
+        if let Some((ctype, bytes)) = cached_img {
+            let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=86400\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let _ = sock.write_all(hdr.as_bytes()).await;
+            if !method.eq_ignore_ascii_case("HEAD") {
+                let _ = sock.write_all(&bytes).await;
+            }
+            return Ok(());
+        }
+
+        let client = http_nopool.read().map_err(|e| e.to_string())?.clone();
+        // SoundCloud sndcdn.com hosts are SNI-blocked on RU ISPs -> fetch crisp 500x500 WebP via wsrv.nl
+        // using 12KB fresh-TCP Range chunks so even >16KB covers never stall.
+        let primary_url = if img_url.contains("sndcdn.com/") {
+            format!(
+                "https://wsrv.nl/?url={}&w=500&h=500&fit=cover&output=webp&q=82",
+                urlencoding::encode(&img_url)
+            )
+        } else {
+            img_url.clone()
+        };
+
+        let fetched = match fetch_segment_chunked(&client, &primary_url).await {
+            Ok(ok) => Ok(ok),
+            Err(_) if primary_url != img_url => fetch_segment_chunked(&client, &img_url).await,
+            Err(e) => Err(e),
+        };
+
+        match fetched {
+            Ok((ctype, bytes)) => {
+                if !bytes.is_empty() && bytes.len() <= 2 * 1024 * 1024 {
+                    if let Ok(mut guard) = img_cache.lock() {
+                        if guard.len() >= 160 {
+                            guard.clear();
+                        }
+                        guard.insert(img_url, (ctype.clone(), bytes.clone()));
+                    }
+                }
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=86400\r\nConnection: close\r\n\r\n",
                     bytes.len()
                 );
                 let _ = sock.write_all(hdr.as_bytes()).await;
