@@ -1,4 +1,17 @@
-/* ===== OFFICIAL YANDEX MUSIC DEFAULT FONT (YS TEXT + YS DISPLAY) & DOTIFY FONTS ===== */
+/* ===== UNBOUNDED (DISPLAY 700/800/900) + INTER + YANDEX & DOTIFY FONTS ===== */
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 700; font-display: swap; src: url('../assets/fonts/unbounded-cyrillic-ext-700.woff2') format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 700; font-display: swap; src: url('../assets/fonts/unbounded-cyrillic-700.woff2') format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 700; font-display: swap; src: url('../assets/fonts/unbounded-latin-ext-700.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 700; font-display: swap; src: url('../assets/fonts/unbounded-latin-700.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 800; font-display: swap; src: url('../assets/fonts/unbounded-cyrillic-ext-800.woff2') format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 800; font-display: swap; src: url('../assets/fonts/unbounded-cyrillic-800.woff2') format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 800; font-display: swap; src: url('../assets/fonts/unbounded-latin-ext-800.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 800; font-display: swap; src: url('../assets/fonts/unbounded-latin-800.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 900; font-display: swap; src: url('../assets/fonts/unbounded-cyrillic-ext-900.woff2') format('woff2'); unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 900; font-display: swap; src: url('../assets/fonts/unbounded-cyrillic-900.woff2') format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 900; font-display: swap; src: url('../assets/fonts/unbounded-latin-ext-900.woff2') format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 900; font-display: swap; src: url('../assets/fonts/unbounded-latin-900.woff2') format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+
 @font-face { font-family: 'YS Text'; src: url('../assets/fonts/YSText-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: 'YS Text'; src: url('../assets/fonts/YSText-Medium.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
 @font-face { font-family: 'YS Text'; src: url('../assets/fonts/YSText-Medium.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
@@ -92,9 +105,9 @@
   --text-primary: hsl(var(--foreground));
   --text-secondary: hsl(var(--foreground) / .68);
   --text-tertiary: hsl(var(--foreground) / .44);
-  --border-subtle: hsl(var(--foreground) / .068);
-  --border-default: hsl(var(--foreground) / .11);
-  --border-strong: hsl(var(--foreground) / .18);
+  --border-subtle: hsl(var(--foreground) / .038);
+  --border-default: hsl(var(--foreground) / .065);
+  --border-strong: hsl(var(--foreground) / .11);
   --bg-plate: hsl(var(--foreground) / .032);
   --bg-hover: hsl(var(--foreground) / .058);
   --bg-selected: hsl(var(--foreground) / .10);
@@ -110,9 +123,9 @@
   --radius-button: 12px;
   --radius-dialog: 16px;
 
-  --font-family: 'YS Text';
-  --font: var(--font-family), 'Inter Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'YS Display', var(--font);
+  --font-family: 'Inter';
+  --font: var(--font-family), 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Unbounded', var(--font);
   --ui-font-size: 15px;
   --font-weight-base: 400;
   --wall-dim: 0;
@@ -332,7 +345,7 @@ img { display: block; max-width: 100%; }
 .ico-music-lib { -webkit-mask-image: url('../assets/icons/music-library-2-linear.svg'); mask-image: url('../assets/icons/music-library-2-linear.svg'); }
 .ico-playlist { -webkit-mask-image: url('../assets/icons/playlist-minimalistic-2-linear.svg'); mask-image: url('../assets/icons/playlist-minimalistic-2-linear.svg'); }
 
-/* ===== 1:1 DOTIFY FLOATING GLASS WINDOW CONTROLS ([ ← — □ × ] & macOS) ===== */
+/* ===== 1:1 DOTIFY INVERTED-NOTCH WINDOW CONTROLS ([ ← — □ × ] & macOS, ZERO WHITE BORDERS) ===== */
 .win-drag-strip {
   position: fixed;
   top: 0;
@@ -342,22 +355,71 @@ img { display: block; max-width: 100%; }
   z-index: 42;
   -webkit-app-region: drag;
 }
-.win-controls {
+.win-notch-wrap {
   position: fixed;
-  top: 12px;
-  right: 14px;
+  top: 0;
+  right: 0;
   z-index: 90;
+  padding: 8px 8px 8px 8px;
+  background: var(--bg-canvas);
+  border-bottom-left-radius: 18px;
+  -webkit-app-region: no-drag;
+  transition: background .18s ease;
+}
+/* Smooth 1:1 Dotify inverted concave corners carving around the top-right window capsule */
+.win-notch-wrap::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 100%;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  background: radial-gradient(circle at 0 100%, transparent 15.5px, var(--bg-canvas) 16px);
+}
+.win-notch-wrap::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  background: radial-gradient(circle at 0 100%, transparent 15.5px, var(--bg-canvas) 16px);
+}
+body.has-wallpaper .win-notch-wrap,
+body.fp-open .win-notch-wrap,
+body.settings-open .win-notch-wrap,
+:root[data-tabs-pos="top"] .win-notch-wrap {
+  background: transparent;
+}
+body.has-wallpaper .win-notch-wrap::before,
+body.has-wallpaper .win-notch-wrap::after,
+body.fp-open .win-notch-wrap::before,
+body.fp-open .win-notch-wrap::after,
+body.settings-open .win-notch-wrap::before,
+body.settings-open .win-notch-wrap::after,
+:root[data-tabs-pos="top"] .win-notch-wrap::before,
+:root[data-tabs-pos="top"] .win-notch-wrap::after {
+  display: none;
+}
+.win-controls {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
+  padding: 4px 5px;
   border-radius: 12px;
-  background: hsl(var(--background) / .56);
-  border: 1px solid hsl(var(--foreground) / .09);
-  backdrop-filter: blur(18px) saturate(140%);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .24);
+  background: hsl(var(--secondary));
+  border: none;
+  box-shadow: none;
   -webkit-app-region: no-drag;
-  transition: background .18s ease, border-color .18s ease;
+  transition: background .18s ease;
+}
+body.has-wallpaper .win-controls,
+body.fp-open .win-controls {
+  background: hsl(var(--card) / .65);
+  backdrop-filter: blur(18px) saturate(140%);
 }
 .win-btn {
   width: 30px;
@@ -366,30 +428,26 @@ img { display: block; max-width: 100%; }
   display: flex;
   align-items: center;
   justify-content: center;
-  color: hsl(var(--foreground) / .72);
+  color: hsl(var(--foreground) / .66);
   transition: background .14s ease, color .14s ease, transform .12s ease;
 }
-.win-btn:hover { background: hsl(var(--foreground) / .10); color: var(--text-primary); }
+.win-btn:hover { background: hsl(var(--foreground) / .09); color: var(--text-primary); }
 .win-btn:active { transform: scale(.93); }
 .win-btn.active { background: var(--bg-selected); color: hsl(var(--primary)); }
-.win-btn.close:hover { background: rgba(239, 68, 68, .24); color: #ff6b6b; }
-.win-btn svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.5; fill: none; }
+.win-btn.close:hover { background: rgba(239, 68, 68, .22); color: #ff6b6b; }
+.win-btn svg { width: 13.5px; height: 13.5px; stroke: currentColor; stroke-width: 1.5; fill: none; }
 .win-back-btn.hidden { display: none; }
 /* Keep Pin active indicator visible when Always-On-Top is ON (Ctrl+T), otherwise match Dotify's clean [ ← — □ × ] pill */
 #win-pin-btn:not(.active) { display: none; }
 
 /* macOS traffic lights variant */
-:root[data-tabs-pos="top"] .win-controls {
-  top: 8px;
-  right: 12px;
+:root[data-tabs-pos="top"] .win-notch-wrap {
+  padding: 8px 12px;
 }
-:root[data-tabs-pos="top"][data-tabs-style="floating"] .win-controls {
-  top: 18px;
-  right: 20px;
+:root[data-tabs-pos="top"][data-tabs-style="floating"] .win-notch-wrap {
+  padding: 18px 20px;
 }
-:root[data-win-buttons="macos"] .win-controls { gap: 7px; right: 16px; top: 12px; padding: 6px 9px; border-radius: 999px; }
-:root[data-tabs-pos="top"][data-win-buttons="macos"] .win-controls { top: 14px; right: 16px; }
-:root[data-tabs-pos="top"][data-tabs-style="floating"][data-win-buttons="macos"] .win-controls { top: 24px; right: 24px; }
+:root[data-win-buttons="macos"] .win-controls { gap: 7px; padding: 6px 9px; border-radius: 999px; }
 :root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn):not(#btn-win-back) { width: 12px; height: 12px; border-radius: 999px; }
 :root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn):not(#btn-win-back) svg { display: none; }
 :root[data-win-buttons="macos"] #win-pin-btn,
@@ -622,15 +680,27 @@ body[data-autohide="true"] .player-dock:focus-within {
   opacity: 1;
 }
 
-/* ===== MAIN SCROLLABLE CONTENT ===== */
+/* ===== MAIN SCROLLABLE CONTENT (1:1 DOTIFY BORDERLESS ROUNDED INNER STAGE) ===== */
 .main-stage {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  height: calc(100% - 16px);
+  margin: 8px 8px 8px 0;
+  border-radius: 16px;
+  background: hsl(var(--card));
+  border: none;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 16px 26px 90px 14px;
+  padding: 20px 26px 96px 24px;
   position: relative;
+}
+:root[data-tabs-pos="right"] .main-stage { margin: 8px 0 8px 8px; }
+:root[data-tabs-pos="top"] .main-stage { margin: 0 8px 8px 8px; height: calc(100% - 8px); }
+:root[data-tabs-pos="bottom"] .main-stage,
+:root[data-tabs-pos="bottom_full"] .main-stage { margin: 8px 8px 0 8px; height: calc(100% - 8px); }
+body.has-wallpaper .main-stage {
+  background: hsl(var(--card) / var(--shell-alpha, .66));
+  backdrop-filter: blur(var(--shell-blur));
 }
 .main-stage::-webkit-scrollbar { display: block; width: 10px; }
 .main-stage::-webkit-scrollbar-thumb {
@@ -756,31 +826,32 @@ body[data-autohide="true"] .player-dock:focus-within {
   text-overflow: ellipsis;
 }
 
-/* ===== HOME VIEW (1:1 DOTIFY) ===== */
+/* ===== HOME VIEW (1:1 DOTIFY — UNCLIPPED ORB ABOVE RECENT) ===== */
 .home-hero-wrap {
   position: relative;
   display: grid;
   grid-template-columns: minmax(250px, 1fr) minmax(340px, 1.35fr);
   align-items: center;
-  min-height: 256px;
-  padding: 20px 10px 14px 6px;
-  margin-bottom: 10px;
+  min-height: 288px;
+  padding: 26px 10px 20px 6px;
+  margin-bottom: 14px;
+  overflow: visible;
 }
 #wave-glow-canvas {
   position: absolute;
-  inset: -40px -26px -50px -40px;
+  inset: -44px -26px -110px -40px;
   width: calc(100% + 66px);
-  height: calc(100% + 90px);
+  height: calc(100% + 154px);
   pointer-events: none;
   z-index: 0;
 }
-.hero-left { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 6px; }
+.hero-left { position: relative; z-index: 3; display: flex; flex-direction: column; gap: 6px; }
 .hero-greeting {
-  font-family: var(--font-display, 'YS Display', var(--font));
-  font-size: clamp(34px, 3.7vw, 46px);
-  font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -.03em;
+  font-family: var(--font-display, 'Unbounded', var(--font));
+  font-size: clamp(30px, 3.3vw, 42px);
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: -.035em;
   margin: 0;
 }
 .hero-greeting .muted-word { color: hsl(var(--foreground) / .52); }
@@ -794,8 +865,17 @@ body[data-autohide="true"] .player-dock:focus-within {
 }
 .hero-mood-sub:hover { color: var(--text-primary); }
 .hero-actions { display: flex; align-items: center; gap: 10px; }
-.hero-wave-box { position: relative; z-index: 2; height: 256px; width: 100%; cursor: pointer; }
-#wave-canvas { width: 100%; height: 100%; display: block; }
+.hero-wave-box {
+  position: relative;
+  z-index: 1;
+  height: 332px;
+  width: calc(100% + 26px);
+  margin: -28px -18px -48px -8px;
+  overflow: visible;
+  cursor: pointer;
+}
+#wave-canvas { width: 100%; height: 100%; display: block; overflow: visible; }
+#view-home .section { position: relative; z-index: 2; }
 
 /* Buttons */
 .btn-primary-pill {
@@ -822,7 +902,7 @@ body[data-autohide="true"] .player-dock:focus-within {
   align-items: center;
   justify-content: center;
   background: var(--bg-plate);
-  border: 1px solid var(--border-subtle);
+  border: none;
   color: var(--text-secondary);
   transition: background .14s ease, color .14s ease;
 }
@@ -855,9 +935,10 @@ body[data-autohide="true"] .player-dock:focus-within {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: -.02em;
+  font-family: var(--font-display, 'Unbounded', var(--font));
+  font-size: 17.5px;
+  font-weight: 800;
+  letter-spacing: -.025em;
 }
 .section-title-btn .chev { color: var(--text-tertiary); font-weight: 400; font-size: 20px; }
 .section-sub-artists { display: inline-flex; align-items: center; gap: 6px; font-size: 14.5px; font-weight: 500; color: var(--text-secondary); margin-left: 4px; }
@@ -1312,9 +1393,9 @@ body[data-autohide="true"] .player-dock:focus-within {
 /* ===== 1:1 DOTIFY 64PX MINI-PLAYER DOCK (main-C-D2JAZw.js) ===== */
 .player-dock {
   position: fixed;
-  left: calc(var(--rail-w) + 8px);
-  right: 10px;
-  bottom: 8px;
+  left: calc(var(--rail-w) + 12px);
+  right: 18px;
+  bottom: 16px;
   height: var(--dock-h);
   z-index: 40;
   border-radius: 14px;
@@ -3651,19 +3732,17 @@ html[data-opt-mode="gaming"] .threed-viewport {
   padding: 2px 2px 8px;
 }
 
-/* ===== 1:1 DOTIFY ARTIST PAGE (flush rounded viewport, zero top dark scrim) ===== */
+/* ===== 1:1 DOTIFY ARTIST PAGE (flush inside rounded inner stage, ZERO white borders) ===== */
 body.view-is-artist .main-stage {
-  padding: 6px 8px 0 0;
+  padding: 0;
 }
 .view.view-artist-flush {
   padding: 0 0 96px 0 !important;
   min-height: 100%;
-  border-radius: 14px 14px 0 0;
+  border-radius: 0;
   overflow: hidden;
-  border-top: 1px solid hsl(var(--foreground) / .07);
-  border-left: 1px solid hsl(var(--foreground) / .07);
-  border-right: 1px solid hsl(var(--foreground) / .05);
-  background: var(--bg-canvas);
+  border: none;
+  background: transparent;
 }
 .dot-artist-page {
   width: 100%;
@@ -3771,11 +3850,11 @@ body.view-is-artist .main-stage {
   min-width: 0;
 }
 .dot-artist-title {
-  font-family: var(--font-display, var(--font));
-  font-size: clamp(34px, 4.8vw, 62px);
-  font-weight: 800;
-  line-height: 1.04;
-  letter-spacing: -.03em;
+  font-family: var(--font-display, 'Unbounded', var(--font));
+  font-size: clamp(32px, 4.4vw, 56px);
+  font-weight: 900;
+  line-height: 1.06;
+  letter-spacing: -.035em;
   color: var(--text-primary);
   display: -webkit-box;
   -webkit-line-clamp: 2;

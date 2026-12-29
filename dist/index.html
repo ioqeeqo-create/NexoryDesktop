@@ -17,24 +17,26 @@
   <div class="wallpaper-layer" id="wallpaper-layer"></div>
   <div class="wallpaper-dim" id="wallpaper-dim"></div>
 
-  <!-- Frameless Window Drag Strip & 1:1 Borderless Dotify Window Controls -->
+  <!-- Frameless Window Drag Strip & 1:1 Dotify Inverted-Notch Window Controls -->
   <div class="win-drag-strip" id="win-drag-strip" data-tauri-drag-region></div>
-  <div class="win-controls" id="win-controls">
-    <button class="win-btn win-back-btn hidden" id="btn-win-back" title="Назад (Esc)">
-      <svg viewBox="0 0 16 16"><path d="M10.5 3.5L6 8l4.5 4.5" stroke-linecap="round" stroke-linejoin="round" /><line x1="6.4" y1="8" x2="13" y2="8" stroke-linecap="round" /></svg>
-    </button>
-    <button class="win-btn" id="win-pin-btn" title="Поверх всех окон (Ctrl+T)">
-      <span class="ico ico-xs ico-pin"></span>
-    </button>
-    <button class="win-btn" id="btn-win-min" title="Свернуть">
-      <svg viewBox="0 0 16 16"><line x1="3" y1="8" x2="13" y2="8" stroke-linecap="round" /></svg>
-    </button>
-    <button class="win-btn" id="btn-win-max" title="Развернуть">
-      <svg viewBox="0 0 16 16"><rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.6" /></svg>
-    </button>
-    <button class="win-btn close" id="btn-win-close" title="Закрыть / В трей">
-      <svg viewBox="0 0 16 16"><line x1="3.8" y1="3.8" x2="12.2" y2="12.2" stroke-linecap="round" /><line x1="12.2" y1="3.8" x2="3.8" y2="12.2" stroke-linecap="round" /></svg>
-    </button>
+  <div class="win-notch-wrap" id="win-notch-wrap">
+    <div class="win-controls" id="win-controls">
+      <button class="win-btn win-back-btn hidden" id="btn-win-back" title="Назад (Esc)">
+        <svg viewBox="0 0 16 16"><path d="M10.5 3.5L6 8l4.5 4.5" stroke-linecap="round" stroke-linejoin="round" /><line x1="6.4" y1="8" x2="13" y2="8" stroke-linecap="round" /></svg>
+      </button>
+      <button class="win-btn" id="win-pin-btn" title="Поверх всех окон (Ctrl+T)">
+        <span class="ico ico-xs ico-pin"></span>
+      </button>
+      <button class="win-btn" id="btn-win-min" title="Свернуть">
+        <svg viewBox="0 0 16 16"><line x1="3" y1="8" x2="13" y2="8" stroke-linecap="round" /></svg>
+      </button>
+      <button class="win-btn" id="btn-win-max" title="Развернуть">
+        <svg viewBox="0 0 16 16"><rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.6" /></svg>
+      </button>
+      <button class="win-btn close" id="btn-win-close" title="Закрыть / В трей">
+        <svg viewBox="0 0 16 16"><line x1="3.8" y1="3.8" x2="12.2" y2="12.2" stroke-linecap="round" /><line x1="12.2" y1="3.8" x2="3.8" y2="12.2" stroke-linecap="round" /></svg>
+      </button>
+    </div>
   </div>
 
   <!-- 1:1 Floating Top Search Bar ("Что включить?") -->
@@ -660,7 +662,7 @@
             <img src="assets/images/nexory-icon.png" alt="" />
             <div>
               <div style="font-weight:700;font-size:13.5px">Nexory Desktop</div>
-              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.7.3</div>
+              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.7.4</div>
             </div>
           </div>
           <div class="settings-search-box">
@@ -1109,7 +1111,7 @@
             <div style="display:flex;align-items:center;gap:14px">
               <img src="assets/images/nexory-icon.png" style="width:52px;height:52px;border-radius:14px" alt="" />
               <div>
-                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.7.3</div>
+                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.7.4</div>
                 <div style="font-size:12.5px;color:var(--text-tertiary)">Rust + Tauri v2 · Локальная SQLite БД · Автообновление</div>
               </div>
             </div>

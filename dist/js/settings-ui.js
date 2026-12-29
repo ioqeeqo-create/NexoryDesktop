@@ -14,6 +14,8 @@
 
   const DOTIFY_FONTS = [
     // Default & Modern
+    { id: 'Unbounded + Inter', label: 'Unbounded + Inter', family: "'Unbounded', 'Inter', sans-serif", category: 'modern' },
+    { id: 'Unbounded', label: 'Unbounded', family: "'Unbounded', sans-serif", category: 'modern' },
     { id: 'YS Text', label: 'YS Text (Яндекс)', family: "'YS Text', sans-serif", category: 'modern' },
     { id: 'YS Display', label: 'YS Display', family: "'YS Display', 'YS Text', sans-serif", category: 'modern' },
     { id: 'MedeoSans', label: 'Medeo Sans', family: "'MedeoSans', sans-serif", category: 'modern' },

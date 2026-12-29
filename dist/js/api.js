@@ -85,8 +85,9 @@ const NexoryStore = (() => {
     themeGroup: 'amoled',
     themeMode: 'dark', // dark | light | system
     adaptcover: false,
-    font: 'YS Text',
+    font: 'Unbounded + Inter',
     fontMigratedYs: true,
+    fontMigratedUnbounded: true,
     customFontPath: '',
     customFontName: '',
     customFonts: [],
@@ -251,11 +252,12 @@ const NexoryStore = (() => {
       ...defaultState(),
       ...(Object.keys(savedCfg).length ? savedCfg : legacy),
     };
-    // One-time upgrade to Yandex Music's current default font (YS Text) if still on old default MedeoSans
+    // One-time upgrade to Unbounded (Black/ExtraBold) + Inter default font pairing
     let didMigrateFont = false;
-    if (!savedCfg.fontMigratedYs && (!merged.font || merged.font === 'MedeoSans')) {
-      merged.font = 'YS Text';
+    if (!savedCfg.fontMigratedUnbounded && (!merged.font || merged.font === 'MedeoSans' || merged.font === 'YS Text')) {
+      merged.font = 'Unbounded + Inter';
       merged.fontMigratedYs = true;
+      merged.fontMigratedUnbounded = true;
       didMigrateFont = true;
     }
 

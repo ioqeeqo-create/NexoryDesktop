@@ -377,9 +377,17 @@
       $('btn-remove-font')?.classList.add('hidden');
     }
 
-    const activeFont = cfg.font === 'NexoryCustomFont' && cfg.customFontPath ? 'NexoryCustomFont' : (cfg.font || 'YS Text');
-    root.style.setProperty('--font-family', `'${activeFont}'`);
-    root.style.setProperty('--font-display', activeFont === 'YS Text' ? "'YS Display', 'YS Text', var(--font)" : 'var(--font)');
+    const activeFont = cfg.font === 'NexoryCustomFont' && cfg.customFontPath ? 'NexoryCustomFont' : (cfg.font || 'Unbounded + Inter');
+    if (activeFont === 'Unbounded + Inter') {
+      root.style.setProperty('--font-family', "'Inter'");
+      root.style.setProperty('--font-display', "'Unbounded', 'Inter', sans-serif");
+    } else if (activeFont === 'Unbounded') {
+      root.style.setProperty('--font-family', "'Unbounded'");
+      root.style.setProperty('--font-display', "'Unbounded', 'Inter', sans-serif");
+    } else {
+      root.style.setProperty('--font-family', `'${activeFont}'`);
+      root.style.setProperty('--font-display', activeFont === 'YS Text' ? "'YS Display', 'YS Text', var(--font)" : 'var(--font)');
+    }
     root.style.setProperty('--font-weight-base', cfg.fontWeight === 'auto' ? '400' : String(cfg.fontWeight || '400'));
     root.style.setProperty('--ui-font-size', `${cfg.fontSize || 15}px`);
     root.style.setProperty('--shell-blur', `${cfg.glassBlur ?? 22}px`);

@@ -270,7 +270,7 @@ const DotifyWaveEngine = (() => {
       for (let r = 0; r < rows; r++) {
         const py = cell * (r + 0.23);
         const sy = py / height;
-        const fadeY = smooth(0, 0.14, sy) * smooth(1, 0.86, sy);
+        const fadeY = smooth(0, 0.16, sy) * smooth(1, 0.78, sy);
         if (fadeY <= 0) continue;
         for (let c = 0; c < 56; c++) {
           const px = cell * (c + 0.23);
@@ -279,7 +279,7 @@ const DotifyWaveEngine = (() => {
           if (fadeX <= 0) continue;
           const grainHash = Math.abs(43758.5453 * Math.sin(12.9898 * c + 78.233 * r)) % 1;
           const nx = 3.18 * (sx - 0.5) * (1 - 0.08 * st.scatter) + Math.sin(5 * sy + st.phase) * st.scatter * 0.12;
-          const ny = 2.15 * (sy - 0.5) * (1 + 0.06 * st.scatter) + Math.sin(4 * sx - 0.8 * st.phase) * st.scatter * 0.08;
+          const ny = 2.42 * (sy - 0.46) * (1 + 0.06 * st.scatter) + Math.sin(4 * sx - 0.8 * st.phase) * st.scatter * 0.08;
           const v = evalField(nx, ny) * (1 - shape.grain * grainHash);
           if (v < 0.018) continue;
 
