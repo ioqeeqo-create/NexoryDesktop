@@ -393,18 +393,12 @@ window.NexoryArtistUI = (() => {
 
     root.innerHTML = `
       <div class="dot-artist-page ${art._skeleton ? 'is-loading' : ''}">
-        <!-- 1:1 Dotify Edge-Faded Full-Bleed Hero Banner -->
+        <!-- 1:1 Dotify Full-Bleed Hero Banner (clean top edge, Back button lives in top-right window capsule) -->
         <header class="dot-artist-header">
           <section class="dot-artist-hero">
             ${art.avatar
-              ? `<img class="dot-artist-hero-img" src="${esc(art.avatar)}" alt="" aria-hidden="true" draggable="false" onerror="this.style.display='none'" />
-                 <div class="dot-artist-hero-top-scrim" aria-hidden="true"></div>`
+              ? `<img class="dot-artist-hero-img" src="${esc(art.avatar)}" alt="" aria-hidden="true" draggable="false" onerror="this.style.display='none'" />`
               : `<div class="dot-artist-hero-fallback" aria-hidden="true"><span>${esc((art.name || '?').trim().charAt(0).toUpperCase())}</span></div>`}
-
-            <button type="button" class="dot-artist-back-btn" id="btn-art-back" title="Назад (Esc)">
-              <span class="dot-art-back-arrow">‹</span>
-              <span>Назад</span>
-            </button>
 
             <div class="dot-artist-hero-content">
               <div class="dot-artist-src-tag src-${esc(art.source || 'yandex')}">${esc(sourceBadge)}</div>

@@ -332,56 +332,68 @@ img { display: block; max-width: 100%; }
 .ico-music-lib { -webkit-mask-image: url('../assets/icons/music-library-2-linear.svg'); mask-image: url('../assets/icons/music-library-2-linear.svg'); }
 .ico-playlist { -webkit-mask-image: url('../assets/icons/playlist-minimalistic-2-linear.svg'); mask-image: url('../assets/icons/playlist-minimalistic-2-linear.svg'); }
 
-/* ===== 1:1 DOTIFY BORDERLESS WINDOW CONTROLS (Windows & macOS styles) ===== */
+/* ===== 1:1 DOTIFY FLOATING GLASS WINDOW CONTROLS ([ ← — □ × ] & macOS) ===== */
 .win-drag-strip {
   position: fixed;
   top: 0;
   left: var(--rail-w);
-  right: 142px;
+  right: 170px;
   height: 36px;
   z-index: 42;
   -webkit-app-region: drag;
 }
 .win-controls {
   position: fixed;
-  top: 8px;
-  right: 12px;
+  top: 12px;
+  right: 14px;
   z-index: 90;
   display: flex;
   align-items: center;
   gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background: hsl(var(--background) / .56);
+  border: 1px solid hsl(var(--foreground) / .09);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .24);
   -webkit-app-region: no-drag;
+  transition: background .18s ease, border-color .18s ease;
 }
 .win-btn {
-  width: 28px;
-  height: 26px;
-  border-radius: 7px;
+  width: 30px;
+  height: 28px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: hsl(var(--foreground) / .64);
-  transition: background .14s ease, color .14s ease;
+  color: hsl(var(--foreground) / .72);
+  transition: background .14s ease, color .14s ease, transform .12s ease;
 }
-.win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.win-btn:hover { background: hsl(var(--foreground) / .10); color: var(--text-primary); }
+.win-btn:active { transform: scale(.93); }
 .win-btn.active { background: var(--bg-selected); color: hsl(var(--primary)); }
-.win-btn.close:hover { background: rgba(239, 68, 68, .22); color: #ff6b6b; }
-.win-btn svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 1.65; fill: none; }
+.win-btn.close:hover { background: rgba(239, 68, 68, .24); color: #ff6b6b; }
+.win-btn svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.5; fill: none; }
+.win-back-btn.hidden { display: none; }
+/* Keep Pin active indicator visible when Always-On-Top is ON (Ctrl+T), otherwise match Dotify's clean [ ← — □ × ] pill */
+#win-pin-btn:not(.active) { display: none; }
 
 /* macOS traffic lights variant */
 :root[data-tabs-pos="top"] .win-controls {
-  top: 11px;
+  top: 8px;
   right: 12px;
 }
 :root[data-tabs-pos="top"][data-tabs-style="floating"] .win-controls {
-  top: 21px;
+  top: 18px;
   right: 20px;
 }
-:root[data-win-buttons="macos"] .win-controls { gap: 7px; right: 16px; top: 12px; }
-:root[data-tabs-pos="top"][data-win-buttons="macos"] .win-controls { top: 18px; right: 16px; }
-:root[data-tabs-pos="top"][data-tabs-style="floating"][data-win-buttons="macos"] .win-controls { top: 28px; right: 24px; }
-:root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn) { width: 12px; height: 12px; border-radius: 999px; }
-:root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn) svg { display: none; }
-:root[data-win-buttons="macos"] #win-pin-btn { width: 20px; height: 20px; border-radius: 999px; margin-right: 4px; }
+:root[data-win-buttons="macos"] .win-controls { gap: 7px; right: 16px; top: 12px; padding: 6px 9px; border-radius: 999px; }
+:root[data-tabs-pos="top"][data-win-buttons="macos"] .win-controls { top: 14px; right: 16px; }
+:root[data-tabs-pos="top"][data-tabs-style="floating"][data-win-buttons="macos"] .win-controls { top: 24px; right: 24px; }
+:root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn):not(#btn-win-back) { width: 12px; height: 12px; border-radius: 999px; }
+:root[data-win-buttons="macos"] .win-btn:not(#win-pin-btn):not(#btn-win-back) svg { display: none; }
+:root[data-win-buttons="macos"] #win-pin-btn,
+:root[data-win-buttons="macos"] #btn-win-back { width: 22px; height: 22px; border-radius: 999px; margin-right: 2px; }
 :root[data-win-buttons="macos"] #btn-win-min { background: #febc2e; }
 :root[data-win-buttons="macos"] #btn-win-max { background: #28c840; }
 :root[data-win-buttons="macos"] #btn-win-close { background: #ff5f57; }
@@ -530,18 +542,20 @@ img { display: block; max-width: 100%; }
 :root[data-tabs-style="full"] .rail-bottom { align-items: stretch; }
 
 .rail-logo {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 36px;
   border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 9px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+  background: transparent;
   transition: transform .16s ease;
 }
 .rail-logo:hover { transform: scale(1.06); }
-.rail-logo img { width: 26px; height: 26px; object-fit: contain; border-radius: 7px; }
+.rail-logo img { width: 32px; height: 22px; object-fit: contain; border-radius: 0; }
+:root[data-theme-mode="light"] .rail-logo img { filter: invert(1); }
 .rail-logo-text { display: none; font-weight: 700; font-size: 16px; letter-spacing: -.02em; }
 :root[data-tabs-style="full"] .rail-logo { width: auto; justify-content: flex-start; padding-left: 8px; }
 :root[data-tabs-style="full"] .rail-logo-text { display: inline; }
@@ -3637,9 +3651,19 @@ html[data-opt-mode="gaming"] .threed-viewport {
   padding: 2px 2px 8px;
 }
 
-/* ===== 1:1 DOTIFY ARTIST PAGE (reconstructed from model-DekbjEpO.js) ===== */
+/* ===== 1:1 DOTIFY ARTIST PAGE (flush rounded viewport, zero top dark scrim) ===== */
+body.view-is-artist .main-stage {
+  padding: 6px 8px 0 0;
+}
 .view.view-artist-flush {
   padding: 0 0 96px 0 !important;
+  min-height: 100%;
+  border-radius: 14px 14px 0 0;
+  overflow: hidden;
+  border-top: 1px solid hsl(var(--foreground) / .07);
+  border-left: 1px solid hsl(var(--foreground) / .07);
+  border-right: 1px solid hsl(var(--foreground) / .05);
+  background: var(--bg-canvas);
 }
 .dot-artist-page {
   width: 100%;
@@ -3658,8 +3682,8 @@ html[data-opt-mode="gaming"] .threed-viewport {
 .dot-artist-hero {
   position: relative;
   width: 100%;
-  height: min(352px, 44vh);
-  min-height: 256px;
+  height: min(370px, 46vh);
+  min-height: 264px;
   display: flex;
   align-items: flex-end;
   overflow: hidden;
@@ -3671,16 +3695,9 @@ html[data-opt-mode="gaming"] .threed-viewport {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 24%;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 32%, rgba(0, 0, 0, .58) 56%, rgba(0, 0, 0, .20) 78%, transparent 98%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 32%, rgba(0, 0, 0, .58) 56%, rgba(0, 0, 0, .20) 78%, transparent 98%);
-}
-.dot-artist-hero-top-scrim {
-  pointer-events: none;
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 86px;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, .52) 0%, rgba(0, 0, 0, .16) 60%, transparent 100%);
+  object-position: center 20%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 46%, rgba(0, 0, 0, .64) 68%, rgba(0, 0, 0, .22) 86%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 46%, rgba(0, 0, 0, .64) 68%, rgba(0, 0, 0, .22) 86%, transparent 100%);
 }
 .dot-artist-hero-fallback {
   position: absolute;

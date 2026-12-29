@@ -840,9 +840,15 @@
   }
 
   // ===== VIEWS & NAVIGATION =====
+  function syncWinBackButton() {
+    const canBack = st.view === 'artist' || (st.view === 'library' && Boolean(st.detail));
+    $('btn-win-back')?.classList.toggle('hidden', !canBack);
+  }
+
   function switchView(name) {
     st.view = name;
     document.body.classList.toggle('view-is-player', name === 'player');
+    document.body.classList.toggle('view-is-artist', name === 'artist');
     qsa('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
     qsa('.rail-btn[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
     $('rail-home-ico').className = name === 'home' ? 'ico ico-home-bold' : 'ico ico-home';
@@ -856,6 +862,7 @@
       setTimeout(() => $('win-search-input')?.focus(), 40);
     }
     syncLottieDucks();
+    syncWinBackButton();
   }
 
   // ===== HOME =====
@@ -1217,6 +1224,7 @@
     const state = buildLibraryStatePayload();
     if (st.detail) window.NexoryLibraryUI.renderDetail(st.detail, state);
     else window.NexoryLibraryUI.renderLibrary(state);
+    syncWinBackButton();
   }
 
   function handleDislikeMutations(prevDislikes, nextDislikes) {
@@ -3188,6 +3196,15 @@
     });
 
     // Window controls & drag (including mini-window drag exclusion!)
+    $('btn-win-back')?.addEventListener('click', () => {
+      if (st.view === 'artist') {
+        window.NexoryArtistUI?.goBack?.();
+      } else if (st.view === 'library' && st.detail) {
+        st.detail = null;
+        renderLibrary();
+      }
+      syncWinBackButton();
+    });
     $('btn-win-min').onclick = () => NexoryDesktop.winAction('minimize');
     $('btn-win-max').onclick = () => NexoryDesktop.winAction('maximize');
     $('btn-win-close').onclick = () => NexoryDesktop.winAction('close');
