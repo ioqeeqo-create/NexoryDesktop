@@ -186,6 +186,7 @@
     if (t.source === 'local') return t.format || 'LOCAL';
     if (t.source === 'vk') return 'VK';
     if (t.source === 'soundcloud') return 'SC';
+    if (t.source === 'deezer') return 'DZ';
     return 'YM';
   }
   function allKnownTracks() {
@@ -661,7 +662,8 @@
     };
     setBadge('ym-status-pill', Boolean(cfg.yandexToken), cfg.yandexToken ? (cfg.yandexUser || 'Подключено') : 'Не подключено');
     setBadge('vk-status-pill', Boolean(cfg.vkToken), cfg.vkToken ? (cfg.vkUser || 'Подключено') : 'Не подключено');
-    setBadge('sc-status-pill', Boolean(cfg.scClientId), cfg.scClientId ? 'Подключено' : 'Не подключено');
+    setBadge('sc-status-pill', true, cfg.scClientId ? 'Подключено' : 'Авто');
+    setBadge('dz-status-pill', Boolean(cfg.deezerArl), cfg.deezerArl ? (cfg.deezerUser || 'Подключено') : 'Публичный доступ');
   }
 
   // ===== GREETING & WAVE =====
@@ -1125,11 +1127,15 @@
 
     let html = '';
     if (showArtists) {
-      html += `<div class="search-group-title">Исполнители</div><div class="search-mini-cards">${artists.map((a, i) => `
-        <button class="search-mini-card artist" data-sartist="${i}">
-          ${a.cover ? `<img src="${escHtml(a.cover)}" alt="" />` : `<img src="${FALLBACK_ART}" alt="" />`}
-          <div class="smc-t">${escHtml(a.name)}</div>
-        </button>`).join('')}</div>`;
+      if (window.NexoryArtistUI?.renderArtistCardHtml) {
+        html += `<div class="search-group-title">Исполнители</div><div class="search-artists-strip">${artists.map((a) => window.NexoryArtistUI.renderArtistCardHtml(a, { compact: true })).join('')}</div>`;
+      } else {
+        html += `<div class="search-group-title">Исполнители</div><div class="search-mini-cards">${artists.map((a, i) => `
+          <button class="search-mini-card artist" data-sartist="${i}">
+            ${a.cover ? `<img src="${escHtml(a.cover)}" alt="" />` : `<img src="${FALLBACK_ART}" alt="" />`}
+            <div class="smc-t">${escHtml(a.name)}</div>
+          </button>`).join('')}</div>`;
+      }
     }
     if (showAlbums) {
       html += `<div class="search-group-title">Альбомы</div><div class="search-mini-cards">${albums.map((a, i) => `
@@ -1771,6 +1777,7 @@
     if (st.view === 'home') renderHomeSections();
     if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
     if (st.view === 'library') renderLibrary();
+    if (st.view === 'artist') window.NexoryArtistUI?.render?.();
   }
 
   // ===== DISCORD RPC & DESKTOP OVERLAY BROADCAST =====
@@ -2220,10 +2227,10 @@
       b.classList.toggle('on', Boolean(text && isOn));
     };
 
-    const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId].filter((v) => String(v || '').trim()).length;
+    const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId, cfg.deezerArl].filter((v) => String(v || '').trim()).length;
     const optMode = getOptMode(cfg);
     setBadge('optimization', optMode === 'gaming' ? 'Игры' : (optMode === 'normal' ? 'Обычн.' : ''), optMode !== 'none');
-    setBadge('integrations', connected > 0 ? `${connected}/3` : '', connected > 0);
+    setBadge('integrations', connected > 0 ? `${connected}/4` : '', connected > 0);
     setBadge('audio', cfOn ? `${fx.crossfadeSec || 4}с` : '', cfOn);
     setBadge('overlay', ovOn ? 'Вкл' : '', ovOn);
     setBadge('proxy', String(cfg.proxyUrl || '').trim() ? 'Вкл' : '', Boolean(String(cfg.proxyUrl || '').trim()));
@@ -2251,6 +2258,7 @@
     $('inp-ym-token').value = cfg.yandexToken || '';
     $('inp-vk-token').value = cfg.vkToken || '';
     $('inp-sc-id').value = cfg.scClientId || '';
+    if ($('inp-dz-arl')) $('inp-dz-arl').value = cfg.deezerArl || '';
     $('inp-gw-url').value = cfg.gatewayUrl || '';
     $('inp-gw-secret').value = cfg.gatewaySecret || '';
     $('inp-discord-id').value = cfg.discordClientId || '';
@@ -2821,6 +2829,51 @@
       window.NexoryMiniPlayer.bindDockTooltip($('player-dock'), $('dock-progress-hit'), () => activeAudio()?.duration || 0);
     }
 
+    if (window.NexoryArtistUI?.init) {
+      window.NexoryArtistUI.init({
+        getConfig: () => NexoryStore.get(),
+        patchConfig: (p) => NexoryStore.patch(p),
+        playQueue: (tracks, idx, isWave, ctx) => playQueue(tracks, idx, Boolean(isWave), ctx),
+        addToQueue: (tracks) => {
+          const list = Array.isArray(tracks) ? tracks : [tracks];
+          if (!list.length) return;
+          st.queue.push(...list.map((t) => ({ ...t })));
+          invalidateStandbyPreload();
+          if (st.view === 'player' || $('fp-queue-panel')?.classList.contains('open')) renderMainPlayerQueue();
+          else updateNextTrackPreview();
+        },
+        openAlbum: async ({ id, source, title, playImmediately = false }) => {
+          try {
+            toast('Загружаем альбом...');
+            let res = null;
+            if (source === 'deezer') res = await NexoryApi.deezer.getAlbumTracks(id);
+            else if (source === 'soundcloud') res = await NexoryApi.soundcloud.getPlaylistTracks(id);
+            else res = await NexoryApi.yandex.getAlbumTracks(id);
+            if (!res?.tracks?.length) {
+              toast('Треки альбома не найдены');
+              return;
+            }
+            if (playImmediately) {
+              playQueue(res.tracks, 0, false, res.title || title);
+              return;
+            }
+            st.detail = { type: 'album', title: res.title || title, cover: res.cover, tracks: res.tracks };
+            switchView('library');
+          } catch (err) {
+            toast(err?.message || 'Не удалось загрузить альбом');
+          }
+        },
+        openContextMenu: (e, track) => openTrackContextMenu(e, track),
+        toggleLike,
+        isLiked,
+        openAddToPlaylist: openAddToPlaylistModal,
+        currentTrackKey: () => trackKey(currentTrack()),
+        isPlaying: () => !activeAudio().paused,
+        switchView,
+        toast,
+      });
+    }
+
     if (window.NexoryLibraryUI?.init) {
       window.NexoryLibraryUI.init({
         onPlayQueue: (tracks, idx, isWave, ctx, shuffleFlag) => {
@@ -2853,10 +2906,18 @@
           if ('likes' in part) syncLikeButtons();
           return updated;
         },
-        onOpenArtist: (name, tracks) => {
+        onOpenArtist: (nameOrRef, tracks) => {
+          if (window.NexoryArtistUI?.openArtist) {
+            const ref = (nameOrRef && typeof nameOrRef === 'object')
+              ? nameOrRef
+              : { name: String(nameOrRef || ''), source: tracks?.[0]?.source || '' };
+            window.NexoryArtistUI.openArtist(ref, { prevView: st.view, pushHistory: st.view === 'artist' });
+            return;
+          }
+          const name = typeof nameOrRef === 'object' ? (nameOrRef.name || '') : String(nameOrRef || '');
           const list = Array.isArray(tracks) && tracks.length
             ? tracks
-            : allKnownTracks().filter((t) => (t.artist || '').toLowerCase().includes(String(name || '').toLowerCase()));
+            : allKnownTracks().filter((t) => (t.artist || '').toLowerCase().includes(name.toLowerCase()));
           st.detail = { type: 'artist', title: name, cover: list.find((t) => t.cover)?.cover || null, tracks: list };
           switchView('library');
         },
@@ -3397,11 +3458,15 @@
         const a = st.searchData.albums[Number(alb.dataset.salbum)];
         if (a) {
           closeTopSearch();
-          if (a.source === 'yandex') {
+          if (a.source === 'yandex' || a.source === 'deezer' || a.source === 'soundcloud') {
             toast('Загружаем альбом...');
             try {
-              const res = await NexoryApi.yandex.getAlbumTracks(a.id);
-              st.detail = { type: 'album', title: res.title, cover: res.cover, tracks: res.tracks };
+              const res = a.source === 'deezer'
+                ? await NexoryApi.deezer.getAlbumTracks(a.id)
+                : (a.source === 'soundcloud'
+                  ? await NexoryApi.soundcloud.getPlaylistTracks(a.id)
+                  : await NexoryApi.yandex.getAlbumTracks(a.id));
+              st.detail = { type: 'album', title: res.title || a.title, cover: res.cover || a.cover, tracks: res.tracks || [] };
               switchView('library');
             } catch (err) { toast(err.message); }
           } else if (a.tracks) {
@@ -3411,22 +3476,33 @@
         }
         return;
       }
+      const dotArt = e.target.closest('.dot-artist-card');
+      if (dotArt) {
+        const ref = {
+          id: dotArt.dataset.dotArtistId || '',
+          name: dotArt.dataset.dotArtistName || '',
+          source: dotArt.dataset.dotArtistSrc || st.searchSource || '',
+        };
+        const qBtn = e.target.closest('[data-art-quick]');
+        if (qBtn) {
+          e.stopPropagation();
+          closeTopSearch();
+          window.NexoryArtistUI?.quickActionArtist?.(ref, qBtn.dataset.artQuick);
+          return;
+        }
+        closeTopSearch();
+        window.NexoryArtistUI?.openArtist?.(ref, { prevView: st.view, pushHistory: st.view === 'artist' });
+        return;
+      }
       const art = e.target.closest('[data-sartist]');
       if (art) {
         const a = st.searchData.artists[Number(art.dataset.sartist)];
         if (a) {
           closeTopSearch();
-          if (a.source === 'yandex') {
-            toast('Загружаем треки исполнителя...');
-            try {
-              const tracks = await NexoryApi.yandex.getArtistTracks(a.id);
-              st.detail = { type: 'artist', title: a.name, cover: a.cover, tracks };
-              switchView('library');
-            } catch (err) { toast(err.message); }
-          } else if (a.tracks) {
-            st.detail = { type: 'artist', title: a.name, cover: a.cover, tracks: a.tracks };
-            switchView('library');
-          }
+          window.NexoryArtistUI?.openArtist?.(
+            { id: a.id || '', name: a.name || '', source: a.source || st.searchSource || '', avatar: a.cover || a.avatar || null },
+            { prevView: st.view, pushHistory: st.view === 'artist' }
+          );
         }
         return;
       }
@@ -3435,10 +3511,14 @@
         const p = st.searchData.playlists[Number(plBtn.dataset.splaylist)];
         if (p) {
           closeTopSearch();
-          if (p.source === 'yandex' && NexoryApi.yandex.getPlaylistTracks) {
+          if (p.source === 'yandex' || p.source === 'deezer' || p.source === 'soundcloud') {
             toast('Загружаем плейлист...');
             try {
-              const res = await NexoryApi.yandex.getPlaylistTracks(p.ownerUid, p.kind);
+              const res = p.source === 'deezer'
+                ? await NexoryApi.deezer.getPlaylistTracks(p.id)
+                : (p.source === 'soundcloud'
+                  ? await NexoryApi.soundcloud.getPlaylistTracks(p.id)
+                  : await NexoryApi.yandex.getPlaylistTracks(p.ownerUid, p.kind));
               st.detail = { type: 'playlist_preview', title: res.title || p.title, cover: res.cover || p.cover, tracks: res.tracks || [] };
               switchView('library');
             } catch (err) { toast(err.message); }
@@ -3601,7 +3681,7 @@
     // Playlist Create/Rename modal
     const isPlaylistUrl = (val) => {
       const s = String(val || '').trim();
-      return /^https?:\/\//i.test(s) || /(?:music\.yandex\.|vk\.com\/(?:music\/playlist|audio_playlist)|music\.vk\.com\/playlist)/i.test(s);
+      return /https?:\/\//i.test(s) || /(?:music\.yandex\.|ya\.cc\/|clck\.ru\/|vk\.com\/(?:music\/playlist|audio_playlist)|music\.vk\.com\/playlist|deezer\.com\/(?:[a-z]{2}\/)?(?:playlist|album)\/|soundcloud\.com\/)/i.test(s);
     };
     const runPlaylistImport = async (rawUrl, statusEl, btnEl, modalId) => {
       const url = String(rawUrl || '').trim();
@@ -3893,6 +3973,26 @@
     };
     wireCanvasSeek($('fp-seek-wrap'));
     wireCanvasSeek($('np-seek-wrap'));
+
+    // Clickable artist links in Dock, Main Player & Full Player -> open 1:1 Dotify Artist Page!
+    const openCurrentTrackArtist = (e) => {
+      const tr = currentTrack();
+      if (!tr || !tr.artist || tr.artist === '—') return;
+      e?.stopPropagation?.();
+      if (st.fpOpen) closeFullPlayer();
+      window.NexoryArtistUI?.openArtist?.(
+        { id: tr.artistId || '', name: tr.artist, source: tr.source || '' },
+        { prevView: st.view, pushHistory: st.view === 'artist' }
+      );
+    };
+    for (const artElId of ['dock-artist', 'np-artist', 'fp-artist']) {
+      const el = $(artElId);
+      if (el) {
+        el.classList.add('artist-link-click');
+        el.title = 'Открыть карточку артиста';
+        el.addEventListener('click', openCurrentTrackArtist);
+      }
+    }
 
     // Full-Player open/close, bottom toolbar & queue panel
     $('dock-cover-btn').onclick = () => openFullPlayer(false);
@@ -4376,14 +4476,67 @@
     $('btn-disc-sc').onclick = () => {
       $('inp-sc-id').value = '';
       NexoryStore.patch({ scClientId: '' });
-      syncSettingsControls(); toast('SoundCloud отключён');
+      syncSettingsControls(); toast('SoundCloud Client ID сброшен (включён автоподбор)');
     };
+
+    // Deezer 1-click Dotify-style ARL login + manual ARL
+    if ($('btn-dz-oauth-login')) {
+      $('btn-dz-oauth-login').onclick = async () => {
+        try {
+          toast('Открываем окно входа Deezer...');
+          await NexoryDesktop.deezerOAuthLogin();
+        } catch (e) {
+          toast(`Ошибка входа Deezer: ${e.message || e}`);
+        }
+      };
+    }
+    if (typeof NexoryDesktop.onDeezerArlToken === 'function') {
+      NexoryDesktop.onDeezerArlToken(async (arl) => {
+        const clean = String(arl || '').trim();
+        if (!clean) return;
+        if ($('inp-dz-arl')) $('inp-dz-arl').value = clean;
+        try {
+          const info = await NexoryApi.deezer.validate(clean);
+          NexoryStore.patch({ deezerArl: clean, deezerUser: info.username, deezerAvatar: info.avatar });
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`Deezer подключён: ${info.username}`);
+        } catch (e) {
+          NexoryStore.patch({ deezerArl: clean });
+          syncSettingsControls();
+          toast(`ARL получен, но проверка не прошла: ${e.message || e}`);
+        }
+      });
+    }
+    if ($('btn-check-dz')) {
+      $('btn-check-dz').onclick = async () => {
+        const arl = $('inp-dz-arl')?.value?.trim() || '';
+        try {
+          const info = await NexoryApi.deezer.validate(arl);
+          NexoryStore.patch({ deezerArl: arl, deezerUser: info.username, deezerAvatar: info.avatar });
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`Deezer подключён: ${info.username}`);
+        } catch (e) { toast(e.message || 'Неверный ARL Deezer'); }
+      };
+    }
+    if ($('btn-disc-dz')) {
+      $('btn-disc-dz').onclick = () => {
+        if ($('inp-dz-arl')) $('inp-dz-arl').value = '';
+        NexoryStore.patch({ deezerArl: '', deezerUser: '', deezerAvatar: '' });
+        syncSettingsControls();
+        syncSettingsIntuitiveState();
+        toast('Аккаунт Deezer отключён');
+      };
+    }
+
     $('api-mode-grid').onclick = (e) => { const b = e.target.closest('[data-apimode]'); if (b) { NexoryStore.patch({ apiMode: b.dataset.apimode }); syncSettingsControls(); } };
     $('btn-save-services').onclick = () => {
       NexoryStore.patch({
         yandexToken: $('inp-ym-token').value.trim(),
         vkToken: $('inp-vk-token').value.trim(),
         scClientId: $('inp-sc-id').value.trim(),
+        deezerArl: $('inp-dz-arl')?.value?.trim() || '',
         gatewayUrl: $('inp-gw-url').value.trim(),
         gatewaySecret: $('inp-gw-secret').value.trim(),
       });
@@ -4563,6 +4716,10 @@
       const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
 
       if (e.key === 'Escape') {
+        const hadOverlay = $('top-search-panel')?.classList.contains('open')
+          || $('settings-overlay')?.classList.contains('open')
+          || Boolean(document.querySelector('.modal-backdrop.open'))
+          || st.fpOpen;
         closeTopSearch();
         closeSettingsOverlay();
         qsa('.modal-backdrop.open').forEach((m) => m.classList.remove('open'));
@@ -4570,6 +4727,9 @@
         $('lyrics-ctx-popover')?.classList.remove('open');
         $('dock-vol-popover')?.classList.remove('open');
         closeFullPlayer();
+        if (!hadOverlay && st.view === 'artist') {
+          window.NexoryArtistUI?.goBack?.();
+        }
         return;
       }
 

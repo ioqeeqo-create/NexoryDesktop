@@ -2276,6 +2276,7 @@
                   <button class="rm-src-btn ${state.searchSource === 'yandex' ? 'active' : ''}" data-rsrc="yandex"><img src="assets/images/source-yandex-music.png" alt="" />Яндекс</button>
                   <button class="rm-src-btn ${state.searchSource === 'vk' ? 'active' : ''}" data-rsrc="vk"><img src="assets/images/source-vk.png" alt="" />VK</button>
                   <button class="rm-src-btn ${state.searchSource === 'soundcloud' ? 'active' : ''}" data-rsrc="soundcloud"><img src="assets/images/source-soundcloud.png" alt="" />SC</button>
+                  <button class="rm-src-btn ${state.searchSource === 'deezer' ? 'active' : ''}" data-rsrc="deezer"><img src="assets/images/source-deezer.svg" alt="" />Deezer</button>
                 </div>
                 <div class="rm-src-pills" id="rm-quick-tabs">
                   <button class="rm-src-btn ${state.searchQuickTab === 'playlists' ? 'active' : ''}" data-rq="playlists">Плейлисты</button>

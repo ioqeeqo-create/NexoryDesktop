@@ -193,8 +193,54 @@ const AudioFX = (() => {
     return buf;
   }
 
+  function destroyHlsOnEl(el) {
+    if (el && el._hls) {
+      try { el._hls.destroy(); } catch {}
+      el._hls = null;
+    }
+    if (el) el._hlsUrl = '';
+  }
+
+  function isHlsUrl(url) {
+    if (!url) return false;
+    const s = String(url);
+    return s.startsWith('hls::') || /\.m3u8(\?|$)/i.test(s) || /media-streaming\.soundcloud\.cloud/i.test(s);
+  }
+
+  function setAudioSource(el, rawUrl) {
+    if (!el) return Promise.resolve();
+    destroyHlsOnEl(el);
+    if (!rawUrl) return Promise.resolve();
+    const cleanUrl = String(rawUrl).startsWith('hls::') ? String(rawUrl).slice(5) : String(rawUrl);
+    if (isHlsUrl(rawUrl) && typeof window.Hls !== 'undefined' && window.Hls.isSupported()) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const done = () => { if (!settled) { settled = true; clearTimeout(t); resolve(); } };
+        const t = setTimeout(done, 3000);
+        const hls = new window.Hls({
+          enableWorker: true,
+          lowLatencyMode: false,
+          maxBufferLength: 30,
+          maxMaxBufferLength: 60,
+        });
+        el._hls = hls;
+        el._hlsUrl = rawUrl;
+        hls.on(window.Hls.Events.MANIFEST_PARSED, done);
+        hls.on(window.Hls.Events.ERROR, (_ev, data) => {
+          if (data?.fatal) done();
+        });
+        hls.loadSource(cleanUrl);
+        hls.attachMedia(el);
+      });
+    }
+    el.src = cleanUrl;
+    try { el.load(); } catch {}
+    return Promise.resolve();
+  }
+
   function resetAudioElement(el) {
     if (!el) return;
+    destroyHlsOnEl(el);
     try { el.pause(); } catch {}
     try { el.currentTime = 0; } catch {}
     try {
@@ -205,7 +251,7 @@ const AudioFX = (() => {
 
   function isElPreloaded(el, url) {
     if (!el || !url) return false;
-    const matchesUrl = el.src === url || el.getAttribute('src') === url;
+    const matchesUrl = el._hlsUrl === url || el.src === url || el.getAttribute('src') === url;
     return matchesUrl && el.readyState >= 2;
   }
 
@@ -530,8 +576,7 @@ const AudioFX = (() => {
     resetAudioElement(standby.el);
     standby.el.preload = 'auto';
     standby.el.volume = perceptualGain(masterVol);
-    standby.el.src = url;
-    try { standby.el.load(); } catch {}
+    setAudioSource(standby.el, url);
     if (ctx) {
       const now = ctx.currentTime;
       cancelAndHold(standby.gain.gain, now);
@@ -658,7 +703,7 @@ const AudioFX = (() => {
       const reuseCur = Boolean(preloadedOk === true && isElPreloaded(cur, url));
       if (!reuseCur) {
         resetAudioElement(cur);
-        cur.src = url;
+        await setAudioSource(cur, url);
       } else {
         try { cur.pause(); } catch {}
       }
@@ -681,7 +726,7 @@ const AudioFX = (() => {
     const reusePreloaded = Boolean(preloadedOk === true && isElPreloaded(newDeck.el, url));
     if (!reusePreloaded) {
       resetAudioElement(newDeck.el);
-      newDeck.el.src = url;
+      await setAudioSource(newDeck.el, url);
     } else {
       try { newDeck.el.pause(); } catch {}
     }

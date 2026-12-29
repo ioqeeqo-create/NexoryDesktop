@@ -12,6 +12,7 @@ const NexoryStore = (() => {
     'customPresets',
     'trackSettings',
     'lastSession',
+    'subscribedArtists',
   ];
   const TRANSIENT_KEYS = ['localTracks', 'localFolders', 'cachedTracks'];
 
@@ -49,6 +50,10 @@ const NexoryStore = (() => {
     vkToken: '',
     vkUser: '',
     scClientId: '',
+    deezerArl: '',
+    deezerUser: '',
+    deezerAvatar: '',
+    subscribedArtists: [],
 
     // General
     language: 'ru',
@@ -402,11 +407,14 @@ const NexoryStore = (() => {
   };
 })();
 
-// ===== INDEPENDENT SOURCE ADAPTERS (YANDEX / VK / SOUNDCLOUD / LOCAL) =====
+// ===== INDEPENDENT SOURCE ADAPTERS (YANDEX / VK / SOUNDCLOUD / DEEZER / LOCAL) =====
 const NexoryApi = (() => {
   const YM = 'https://api.music.yandex.net';
   const VK_UA = 'KateMobileAndroid/56 lite-460 (Android 9; 9; SDK 28; HIGH)';
   const SC_V2 = 'https://api-v2.soundcloud.com';
+  const DZ_API = 'https://api.deezer.com';
+  const DZ_WEB = 'https://www.deezer.com';
+  const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   const req = (opts) => window.NexoryDesktop.httpRequest(opts);
 
   function cleanYm(raw) {
@@ -414,18 +422,20 @@ const NexoryApi = (() => {
   }
 
   function ymHeaders(oauth) {
-    return {
-      Authorization: `OAuth ${oauth}`,
+    const h = {
       'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621',
       Accept: 'application/json',
     };
+    const clean = cleanYm(oauth);
+    if (clean) h.Authorization = `OAuth ${clean}`;
+    return h;
   }
 
-  function ymCover(obj) {
+  function ymCover(obj, size = '300x300') {
     let raw = obj?.coverUri || obj?.albums?.[0]?.coverUri || obj?.cover?.uri || obj?.cover?.itemsUri?.[0] || obj?.ogImage || '';
     raw = String(raw || '').trim();
     if (!raw) return null;
-    raw = raw.replace('%%', '300x300').replace('/500x500', '/300x300');
+    raw = raw.replace('%%', size).replace('/500x500', `/${size}`).replace('/300x300', `/${size}`);
     if (raw.startsWith('//')) return 'https:' + raw;
     if (!/^https?:\/\//i.test(raw)) return 'https://' + raw;
     return raw.replace(/^http:\/\//i, 'https://');
@@ -552,23 +562,29 @@ const NexoryApi = (() => {
         source: 'yandex',
         title: t.title || 'Без названия',
         artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+        artistId: t.artists?.[0]?.id != null ? String(t.artists[0].id) : '',
         album: t.albums?.[0]?.title || '',
+        albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
         cover: ymCover(t),
         durationMs: t.durationMs || 0,
       }));
-      const albums = (res.albums?.results || []).slice(0, 8).map((a) => ({
+      const albums = (res.albums?.results || []).slice(0, 12).map((a) => ({
         id: String(a.id),
         source: 'yandex',
         title: a.title || 'Альбом',
         artist: (a.artists || []).map((x) => x.name).join(', ') || '—',
+        artistId: a.artists?.[0]?.id != null ? String(a.artists[0].id) : '',
         year: a.year || '',
-        cover: ymCover(a),
+        cover: ymCover(a, '400x400'),
       }));
-      const artists = (res.artists?.results || []).slice(0, 8).map((a) => ({
+      const artists = (res.artists?.results || []).slice(0, 12).map((a) => ({
         id: String(a.id),
         source: 'yandex',
         name: a.name || 'Исполнитель',
-        cover: ymCover(a),
+        cover: ymCover(a, '400x400'),
+        avatar: ymCover(a, '400x400'),
+        followers: Number(a.likesCount || a.counts?.likes || 0),
+        trackCount: Number(a.counts?.tracks || 0),
       }));
       const playlists = (res.playlists?.results || []).slice(0, 8).map((p) => ({
         id: String(p.kind ?? p.id ?? ''),
@@ -636,19 +652,93 @@ const NexoryApi = (() => {
       };
     },
 
-    async getArtistTracks(artistId) {
+    async getArtistTracks(artistId, page = 0, pageSize = 40) {
       const oauth = cleanYm(NexoryStore.get().yandexToken);
-      if (!oauth) throw new Error('Нужен токен Яндекса');
-      const r = await req({ url: `${YM}/artists/${encodeURIComponent(artistId)}/tracks?page-size=30`, headers: ymHeaders(oauth) });
+      const r = await req({ url: `${YM}/artists/${encodeURIComponent(artistId)}/tracks?page=${page}&page-size=${pageSize}`, headers: ymHeaders(oauth) });
       return (r.json?.result?.tracks || []).map((t) => ({
         id: String(t.id).split(':')[0],
         source: 'yandex',
         title: t.title || 'Трек',
         artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+        artistId: t.artists?.[0]?.id != null ? String(t.artists[0].id) : String(artistId),
         album: t.albums?.[0]?.title || '',
+        albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
         cover: ymCover(t),
         durationMs: t.durationMs || 0,
       }));
+    },
+
+    async getArtistInfo(artistId) {
+      const oauth = cleanYm(NexoryStore.get().yandexToken);
+      const r = await req({
+        url: `${YM}/artists/${encodeURIComponent(artistId)}/brief-info`,
+        headers: ymHeaders(oauth),
+        timeoutMs: 16000,
+      });
+      const res = r.json?.result;
+      if (!res?.artist) throw new Error('Исполнитель не найден в Яндекс Музыке');
+      const art = res.artist;
+      const mapTrack = (t) => ({
+        id: String(t.id).split(':')[0],
+        source: 'yandex',
+        title: t.title || 'Трек',
+        artist: (t.artists || []).map((a) => a.name).join(', ') || art.name || '—',
+        artistId: t.artists?.[0]?.id != null ? String(t.artists[0].id) : String(art.id),
+        album: t.albums?.[0]?.title || '',
+        albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
+        cover: ymCover(t, '300x300'),
+        durationMs: t.durationMs || 0,
+      });
+      const mapAlbum = (al) => ({
+        id: String(al.id),
+        source: 'yandex',
+        title: al.title || 'Альбом',
+        artist: (al.artists || []).map((a) => a.name).join(', ') || art.name || '—',
+        year: al.year || '',
+        releaseDate: al.releaseDate || (al.year ? String(al.year) : ''),
+        type: al.type || 'album',
+        trackCount: Number(al.trackCount || 0),
+        cover: ymCover(al, '400x400'),
+      });
+      const popular = (res.popularTracks || []).map(mapTrack);
+      const allAlbums = (res.albums || []).map(mapAlbum);
+      const sortedByYear = [...allAlbums].sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0));
+      const newReleases = (res.lastReleases || []).length
+        ? res.lastReleases.map(mapAlbum)
+        : (sortedByYear.length ? [sortedByYear[0]] : []);
+      const newIds = new Set(newReleases.map((x) => x.id));
+      const albums = allAlbums.filter((x) => !newIds.has(x.id));
+      const feats = (res.alsoAlbums || []).map(mapAlbum);
+      const related = (res.similarArtists || []).map((sa) => ({
+        id: String(sa.id),
+        source: 'yandex',
+        name: sa.name || 'Исполнитель',
+        avatar: ymCover(sa, '400x400'),
+        cover: ymCover(sa, '400x400'),
+        followers: Number(sa.likesCount || 0),
+      }));
+      return {
+        id: String(art.id),
+        source: 'yandex',
+        name: art.name || 'Исполнитель',
+        avatar: ymCover(art, '1000x1000') || popular.find((x) => x.cover)?.cover || null,
+        verified: Boolean(art.verified || (res.stats?.lastMonthListeners || 0) > 100000),
+        stats: {
+          listeners: Number(res.stats?.lastMonthListeners || 0),
+          followers: Number(art.likesCount || 0),
+        },
+        counts: {
+          tracks: Number(art.counts?.tracks || popular.length),
+          albums: Number(art.counts?.directAlbums || allAlbums.length),
+        },
+        description: art.description?.text || '',
+        genres: Array.isArray(art.genres) ? art.genres : [],
+        popular,
+        newReleases,
+        albums: albums.length ? albums : allAlbums,
+        feats,
+        related,
+      };
     },
 
     async resolveDirectUrl(track) {
@@ -994,60 +1084,432 @@ const NexoryApi = (() => {
     },
   };
 
-  // ===== 3. SOUNDCLOUD ADAPTER =====
+  // ===== 3. SOUNDCLOUD ADAPTER (ZERO-CONFIG AUTO CLIENT_ID + API-V2 + HLS STREAMING) =====
   const soundcloud = {
+    _cachedCid: '',
+    _fallbackCids: ['KKzJxmw11tYpCs6T24P4uUYhqmjalG6M'],
+
+    _mapTrack(t) {
+      const rawArt = t.artwork_url || t.user?.avatar_url || '';
+      return {
+        id: String(t.id),
+        source: 'soundcloud',
+        title: t.title || 'Без названия',
+        artist: t.user?.username || t.publisher_metadata?.artist || '—',
+        artistId: t.user?.id != null ? String(t.user.id) : '',
+        album: t.genre || '',
+        cover: rawArt ? rawArt.replace('-large.', '-t500x500.') : null,
+        durationMs: Number(t.duration || t.full_duration || 0),
+        playCount: Number(t.playback_count || 0),
+        scTranscoding: t.media?.transcodings || [],
+        permalinkUrl: t.permalink_url || '',
+      };
+    },
+
+    async _checkCid(cid) {
+      if (!cid) return false;
+      const r = await req({
+        url: `${SC_V2}/search/tracks?q=a&limit=1&client_id=${encodeURIComponent(cid)}`,
+        headers: { 'User-Agent': WEB_UA },
+        timeoutMs: 8000,
+      }).catch(() => null);
+      return Boolean(r && r.ok);
+    },
+
     async discoverClientId() {
-      const page = await req({ url: 'https://soundcloud.com/discover' });
-      const scripts = (page.text.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"\s]+\.js/g) || []).slice(-6);
-      for (const s of scripts.reverse()) {
-        const js = await req({ url: s });
-        const m = js.text.match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
-        if (m) {
-          const chk = await req({ url: `${SC_V2}/search/tracks?q=test&limit=1&client_id=${m[1]}` });
-          if (chk.ok) return m[1];
+      // Method 1 (works even when sndcdn.com JS assets are DPI-blocked!): extract clientId from m.soundcloud.com __NEXT_DATA__
+      try {
+        const sr = await req({
+          url: 'https://m.soundcloud.com/search/sounds?q=music',
+          headers: { 'User-Agent': WEB_UA },
+          timeoutMs: 10000,
+        });
+        const permM = String(sr.text || '').match(/"permalink_url"\s*:\s*"(https:\/\/soundcloud\.com\/[^"]+)"/);
+        if (permM && permM[1]) {
+          const mobUrl = permM[1].replace('https://soundcloud.com', 'https://m.soundcloud.com');
+          const tr = await req({ url: mobUrl, headers: { 'User-Agent': WEB_UA }, timeoutMs: 10000 });
+          const cidM = String(tr.text || '').match(/"clientId"\s*:\s*"([a-zA-Z0-9]{20,40})"/)
+            || String(tr.text || '').match(/client_id=([a-zA-Z0-9]{20,40})/);
+          if (cidM && cidM[1] && await soundcloud._checkCid(cidM[1])) {
+            soundcloud._cachedCid = cidM[1];
+            return cidM[1];
+          }
+        }
+      } catch {}
+
+      // Method 2: validate known rotating SoundCloud mobile/web client IDs
+      for (const cand of soundcloud._fallbackCids) {
+        if (await soundcloud._checkCid(cand)) {
+          soundcloud._cachedCid = cand;
+          return cand;
         }
       }
-      throw new Error('Не удалось автоматически определить Client ID SoundCloud');
+
+      // Method 3: classic desktop soundcloud.com/discover JS bundle scan
+      try {
+        const page = await req({ url: 'https://soundcloud.com/discover', headers: { 'User-Agent': WEB_UA }, timeoutMs: 9000 });
+        const scripts = (String(page.text || '').match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"\s]+\.js/g) || []).slice(-6);
+        for (const s of scripts.reverse()) {
+          const js = await req({ url: s, headers: { 'User-Agent': WEB_UA }, timeoutMs: 8000 }).catch(() => null);
+          const m = String(js?.text || '').match(/client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,40})["']/);
+          if (m && m[1] && await soundcloud._checkCid(m[1])) {
+            soundcloud._cachedCid = m[1];
+            return m[1];
+          }
+        }
+      } catch {}
+
+      throw new Error('Не удалось получить Client ID SoundCloud — проверь сеть или укажи прокси в настройках');
+    },
+
+    async ensureClientId(forceRefresh = false) {
+      if (!forceRefresh) {
+        const saved = String(NexoryStore.get().scClientId || '').trim();
+        if (saved) return saved;
+        if (soundcloud._cachedCid) return soundcloud._cachedCid;
+      }
+      const cid = await soundcloud.discoverClientId();
+      soundcloud._cachedCid = cid;
+      NexoryStore.patch({ scClientId: cid });
+      return cid;
     },
 
     async validate(cid) {
       const id = String(cid || '').trim();
       if (!id) throw new Error('Введи Client ID SoundCloud');
-      const r = await req({ url: `${SC_V2}/search/tracks?q=music&limit=1&client_id=${encodeURIComponent(id)}` });
-      if (!r.ok) throw new Error('Client ID SoundCloud недействителен');
+      if (!(await soundcloud._checkCid(id))) throw new Error('Client ID SoundCloud недействителен');
+      soundcloud._cachedCid = id;
       return 'SoundCloud OK';
     },
 
+    async _apiGet(path, params = {}, retry = true) {
+      const cid = await soundcloud.ensureClientId(false);
+      const qs = new URLSearchParams({ ...params, client_id: cid }).toString();
+      const r = await req({
+        url: `${SC_V2}${path}${path.includes('?') ? '&' : '?'}${qs}`,
+        headers: { 'User-Agent': WEB_UA },
+        timeoutMs: 14000,
+      });
+      if ((r.status === 401 || r.status === 403) && retry) {
+        const fresh = await soundcloud.ensureClientId(true);
+        const qs2 = new URLSearchParams({ ...params, client_id: fresh }).toString();
+        return req({
+          url: `${SC_V2}${path}${path.includes('?') ? '&' : '?'}${qs2}`,
+          headers: { 'User-Agent': WEB_UA },
+          timeoutMs: 14000,
+        });
+      }
+      return r;
+    },
+
     async search(q) {
-      const cid = NexoryStore.get().scClientId;
-      if (!cid) throw new Error('Укажи Client ID SoundCloud в Настройках → Интеграции');
-      const r = await req({ url: `${SC_V2}/search/tracks?${new URLSearchParams({ q, limit: '25', client_id: cid })}` });
-      const tracks = (r.json?.collection || []).map((t) => ({
-        id: String(t.id),
+      const [trRes, usRes, alRes, plRes] = await Promise.allSettled([
+        soundcloud._apiGet('/search/tracks', { q, limit: '25' }),
+        soundcloud._apiGet('/search/users', { q, limit: '10' }),
+        soundcloud._apiGet('/search/albums', { q, limit: '10' }),
+        soundcloud._apiGet('/search/playlists_without_albums', { q, limit: '10' }),
+      ]);
+      const trCol = trRes.status === 'fulfilled' ? (trRes.value?.json?.collection || []) : [];
+      const usCol = usRes.status === 'fulfilled' ? (usRes.value?.json?.collection || []) : [];
+      const alCol = alRes.status === 'fulfilled' ? (alRes.value?.json?.collection || []) : [];
+      const plCol = plRes.status === 'fulfilled' ? (plRes.value?.json?.collection || []) : [];
+
+      const tracks = trCol.filter((t) => t && t.id).map((t) => soundcloud._mapTrack(t));
+      const artists = usCol.filter((u) => u && u.id).map((u) => ({
+        id: String(u.id),
         source: 'soundcloud',
-        title: t.title || 'Без названия',
-        artist: t.user?.username || '—',
-        album: '',
-        cover: (t.artwork_url || t.user?.avatar_url || '').replace('-large.', '-t300x300.') || null,
-        durationMs: t.duration || 0,
-        scTranscoding: t.media?.transcodings || [],
+        name: u.username || u.full_name || 'Исполнитель',
+        avatar: u.avatar_url ? u.avatar_url.replace('-large.', '-t500x500.') : null,
+        cover: u.avatar_url ? u.avatar_url.replace('-large.', '-t500x500.') : null,
+        followers: Number(u.followers_count || 0),
+        verified: Boolean(u.verified),
       }));
-      return { tracks, albums: [], artists: [] };
+      const albums = alCol.filter((a) => a && a.id).map((a) => ({
+        id: String(a.id),
+        source: 'soundcloud',
+        title: a.title || 'Альбом',
+        artist: a.user?.username || '—',
+        year: a.release_date ? String(a.release_date).slice(0, 4) : (a.created_at ? String(a.created_at).slice(0, 4) : ''),
+        cover: (a.artwork_url || a.tracks?.[0]?.artwork_url || a.user?.avatar_url || '').replace('-large.', '-t500x500.') || null,
+        trackCount: Number(a.track_count || a.tracks?.length || 0),
+      }));
+      const playlists = plCol.filter((p) => p && p.id).map((p) => ({
+        id: String(p.id),
+        source: 'soundcloud',
+        title: p.title || 'Плейлист',
+        artist: p.user?.username || 'SoundCloud',
+        trackCount: Number(p.track_count || p.tracks?.length || 0),
+        cover: (p.artwork_url || p.tracks?.[0]?.artwork_url || p.user?.avatar_url || '').replace('-large.', '-t500x500.') || null,
+      }));
+      return { tracks, albums, artists, playlists };
+    },
+
+    async getPlaylistTracks(playlistId) {
+      const r = await soundcloud._apiGet(`/playlists/${encodeURIComponent(playlistId)}`, { representation: 'full' });
+      const pl = r?.json;
+      if (!pl) throw new Error('Плейлист SoundCloud не найден');
+      const rawTracks = pl.tracks || [];
+      const missingIds = rawTracks.filter((t) => !t.title && t.id).map((t) => t.id);
+      const hydratedMap = new Map();
+      for (let i = 0; i < missingIds.length; i += 40) {
+        const chunk = missingIds.slice(i, i + 40);
+        const hr = await soundcloud._apiGet('/tracks', { ids: chunk.join(',') }).catch(() => null);
+        for (const it of (Array.isArray(hr?.json) ? hr.json : [])) hydratedMap.set(String(it.id), it);
+      }
+      const tracks = rawTracks.map((t) => hydratedMap.get(String(t.id)) || t).filter((t) => t && t.title).map((t) => soundcloud._mapTrack(t));
+      return {
+        title: pl.title || 'Плейлист SoundCloud',
+        cover: (pl.artwork_url || tracks.find((x) => x.cover)?.cover || '').replace('-large.', '-t500x500.') || null,
+        tracks,
+      };
+    },
+
+    async getArtistInfo(userId) {
+      const [uRes, topRes, alRes, relRes] = await Promise.allSettled([
+        soundcloud._apiGet(`/users/${encodeURIComponent(userId)}`),
+        soundcloud._apiGet(`/users/${encodeURIComponent(userId)}/toptracks`, { limit: '40' }),
+        soundcloud._apiGet(`/users/${encodeURIComponent(userId)}/albums`, { limit: '20' }),
+        soundcloud._apiGet(`/users/${encodeURIComponent(userId)}/relatedartists`, { limit: '14' }),
+      ]);
+      const u = uRes.status === 'fulfilled' ? uRes.value?.json : null;
+      if (!u?.id) throw new Error('Исполнитель SoundCloud не найден');
+      let popular = (topRes.status === 'fulfilled' ? (topRes.value?.json?.collection || []) : []).map((t) => soundcloud._mapTrack(t));
+      if (!popular.length) {
+        const trRes = await soundcloud._apiGet(`/users/${encodeURIComponent(userId)}/tracks`, { limit: '30' }).catch(() => null);
+        popular = (trRes?.json?.collection || []).map((t) => soundcloud._mapTrack(t));
+      }
+      const allAlbums = (alRes.status === 'fulfilled' ? (alRes.value?.json?.collection || []) : []).map((a) => ({
+        id: String(a.id),
+        source: 'soundcloud',
+        title: a.title || 'Альбом',
+        artist: u.username || '—',
+        year: a.release_date ? String(a.release_date).slice(0, 4) : (a.created_at ? String(a.created_at).slice(0, 4) : ''),
+        cover: (a.artwork_url || a.user?.avatar_url || '').replace('-large.', '-t500x500.') || null,
+        trackCount: Number(a.track_count || 0),
+      }));
+      const related = (relRes.status === 'fulfilled' ? (relRes.value?.json?.collection || []) : []).map((ru) => ({
+        id: String(ru.id),
+        source: 'soundcloud',
+        name: ru.username || 'Исполнитель',
+        avatar: ru.avatar_url ? ru.avatar_url.replace('-large.', '-t500x500.') : null,
+        cover: ru.avatar_url ? ru.avatar_url.replace('-large.', '-t500x500.') : null,
+        followers: Number(ru.followers_count || 0),
+      }));
+      return {
+        id: String(u.id),
+        source: 'soundcloud',
+        name: u.username || u.full_name || 'Исполнитель',
+        avatar: u.avatar_url ? u.avatar_url.replace('-large.', '-t500x500.') : null,
+        verified: Boolean(u.verified),
+        stats: { listeners: 0, followers: Number(u.followers_count || 0) },
+        counts: { tracks: Number(u.track_count || popular.length), albums: allAlbums.length },
+        description: u.description || '',
+        genres: u.city ? [u.city, u.country_code].filter(Boolean) : [],
+        popular,
+        newReleases: allAlbums.length ? [allAlbums[0]] : [],
+        albums: allAlbums.slice(1).length ? allAlbums.slice(1) : allAlbums,
+        feats: [],
+        related,
+      };
     },
 
     async resolveDirectUrl(track) {
-      const cid = NexoryStore.get().scClientId;
-      if (!cid) throw new Error('Нужен Client ID SoundCloud');
+      const cid = await soundcloud.ensureClientId(false);
       let trans = track.scTranscoding || [];
       if (!trans.length) {
-        const tr = await req({ url: `${SC_V2}/tracks/${track.id}?client_id=${cid}` });
-        trans = tr.json?.media?.transcodings || [];
+        const tr = await soundcloud._apiGet(`/tracks/${encodeURIComponent(track.id)}`);
+        trans = tr?.json?.media?.transcodings || [];
       }
-      const p = trans.find((x) => x.format?.protocol === 'progressive') || trans[0];
-      if (!p) throw new Error('Нет доступного progressive-потока SoundCloud');
-      const sr = await req({ url: `${p.url}?client_id=${cid}` });
-      if (sr.json?.url) return { url: sr.json.url, headers: {} };
+      // Prefer progressive MP3 first (instant native <audio>), then HLS AAC/MP3 (handled seamlessly via hls.js!)
+      const prog = trans.find((x) => x.format?.protocol === 'progressive' && !x.snipped);
+      const hls = trans.find((x) => x.format?.protocol === 'hls' && String(x.format?.mime_type || '').includes('mp4'))
+        || trans.find((x) => x.format?.protocol === 'hls')
+        || trans[0];
+      const pick = prog || hls;
+      if (!pick?.url) throw new Error('Нет доступного аудиопотока SoundCloud для этого трека');
+      const sep = pick.url.includes('?') ? '&' : '?';
+      const sr = await req({
+        url: `${pick.url}${sep}client_id=${encodeURIComponent(cid)}`,
+        headers: { 'User-Agent': WEB_UA },
+        timeoutMs: 12000,
+      });
+      if (sr.json?.url) {
+        const isHls = pick.format?.protocol === 'hls' || /\.m3u8(\?|$)/i.test(sr.json.url);
+        return { url: sr.json.url, headers: {}, isHls };
+      }
       throw new Error('Не удалось получить ссылку потока SoundCloud');
+    },
+  };
+
+  // ===== 4. DEEZER ADAPTER (1-CLICK DOTIFY ARL LOGIN + PUBLIC CATALOG + ARTIST/ALBUM/PLAYLIST) =====
+  const deezer = {
+    _session: { arl: '', apiToken: '', licenseToken: '', userId: 0, username: '', avatar: '' },
+
+    _mapTrack(t, fallbackAlbum = '', fallbackCover = null) {
+      const cover = t.album?.cover_big || t.album?.cover_medium || t.album?.cover_xl || fallbackCover || null;
+      return {
+        id: String(t.id),
+        source: 'deezer',
+        title: t.title || t.title_short || 'Без названия',
+        artist: t.artist?.name || (Array.isArray(t.contributors) ? t.contributors.map((c) => c.name).join(', ') : '') || '—',
+        artistId: t.artist?.id != null ? String(t.artist.id) : '',
+        album: t.album?.title || fallbackAlbum || '',
+        albumId: t.album?.id != null ? String(t.album.id) : '',
+        cover,
+        durationMs: Number(t.duration || 0) * 1000,
+        previewUrl: t.preview || '',
+      };
+    },
+
+    async validate(arl) {
+      const clean = String(arl || '').trim();
+      if (!clean) throw new Error('Введи ARL токен Deezer или войди через кнопку');
+      const r = await req({
+        url: `${DZ_WEB}/ajax/gw-light.php?method=deezer.getUserData&input=3&api_version=1.0&api_token=null`,
+        method: 'GET',
+        headers: {
+          Cookie: `arl=${clean}`,
+          'User-Agent': WEB_UA,
+          Accept: 'application/json',
+        },
+        timeoutMs: 12000,
+      });
+      const res = r?.json?.results;
+      const u = res?.USER;
+      if (!u || !u.USER_ID || Number(u.USER_ID) === 0) {
+        throw new Error('ARL токен Deezer недействителен или устарел');
+      }
+      const username = u.BLOG_NAME || u.FIRSTNAME || `Deezer #${u.USER_ID}`;
+      const avatar = u.USER_PICTURE ? `https://e-cdns-images.dzcdn.net/images/user/${u.USER_PICTURE}/250x250-000000-80-0-0.jpg` : '';
+      deezer._session = {
+        arl: clean,
+        apiToken: res.checkForm || '',
+        licenseToken: u.OPTIONS?.license_token || '',
+        userId: Number(u.USER_ID),
+        username,
+        avatar,
+      };
+      return { username, avatar, userId: Number(u.USER_ID) };
+    },
+
+    async search(q) {
+      const enc = encodeURIComponent(q);
+      const [trR, alR, arR, plR] = await Promise.allSettled([
+        req({ url: `${DZ_API}/search/track?q=${enc}&limit=25`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+        req({ url: `${DZ_API}/search/album?q=${enc}&limit=12`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+        req({ url: `${DZ_API}/search/artist?q=${enc}&limit=12`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+        req({ url: `${DZ_API}/search/playlist?q=${enc}&limit=10`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+      ]);
+      const tracks = (trR.status === 'fulfilled' ? (trR.value?.json?.data || []) : []).map((t) => deezer._mapTrack(t));
+      const albums = (alR.status === 'fulfilled' ? (alR.value?.json?.data || []) : []).map((a) => ({
+        id: String(a.id),
+        source: 'deezer',
+        title: a.title || 'Альбом',
+        artist: a.artist?.name || '—',
+        artistId: a.artist?.id != null ? String(a.artist.id) : '',
+        year: '',
+        trackCount: Number(a.nb_tracks || 0),
+        cover: a.cover_big || a.cover_medium || null,
+      }));
+      const artists = (arR.status === 'fulfilled' ? (arR.value?.json?.data || []) : []).map((a) => ({
+        id: String(a.id),
+        source: 'deezer',
+        name: a.name || 'Исполнитель',
+        avatar: a.picture_big || a.picture_medium || null,
+        cover: a.picture_big || a.picture_medium || null,
+        followers: Number(a.nb_fan || 0),
+      }));
+      const playlists = (plR.status === 'fulfilled' ? (plR.value?.json?.data || []) : []).map((p) => ({
+        id: String(p.id),
+        source: 'deezer',
+        title: p.title || 'Плейлист',
+        artist: p.user?.name || 'Deezer',
+        trackCount: Number(p.nb_tracks || 0),
+        cover: p.picture_big || p.picture_medium || null,
+      }));
+      return { tracks, albums, artists, playlists };
+    },
+
+    async getAlbumTracks(albumId) {
+      const r = await req({ url: `${DZ_API}/album/${encodeURIComponent(albumId)}`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 });
+      const al = r?.json;
+      if (!al?.id) throw new Error('Альбом Deezer не найден');
+      const cov = al.cover_big || al.cover_medium || null;
+      return {
+        title: al.title || 'Альбом',
+        cover: cov,
+        tracks: (al.tracks?.data || []).map((t) => deezer._mapTrack(t, al.title, cov)),
+      };
+    },
+
+    async getPlaylistTracks(playlistId) {
+      const r = await req({ url: `${DZ_API}/playlist/${encodeURIComponent(playlistId)}`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 15000 });
+      const pl = r?.json;
+      if (!pl?.id) throw new Error('Плейлист Deezer не найден');
+      return {
+        title: pl.title || 'Плейлист Deezer',
+        cover: pl.picture_big || pl.picture_medium || null,
+        tracks: (pl.tracks?.data || []).map((t) => deezer._mapTrack(t)),
+      };
+    },
+
+    async getArtistInfo(artistId) {
+      const id = encodeURIComponent(artistId);
+      const [infoR, topR, albR, relR] = await Promise.allSettled([
+        req({ url: `${DZ_API}/artist/${id}`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+        req({ url: `${DZ_API}/artist/${id}/top?limit=50`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+        req({ url: `${DZ_API}/artist/${id}/albums?limit=30`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+        req({ url: `${DZ_API}/artist/${id}/related?limit=14`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }),
+      ]);
+      const art = infoR.status === 'fulfilled' ? infoR.value?.json : null;
+      if (!art?.id) throw new Error('Исполнитель Deezer не найден');
+      const popular = (topR.status === 'fulfilled' ? (topR.value?.json?.data || []) : []).map((t) => deezer._mapTrack(t));
+      const rawAlbums = (albR.status === 'fulfilled' ? (albR.value?.json?.data || []) : []).map((a) => ({
+        id: String(a.id),
+        source: 'deezer',
+        title: a.title || 'Альбом',
+        artist: art.name || '—',
+        year: a.release_date ? String(a.release_date).slice(0, 4) : '',
+        releaseDate: a.release_date || '',
+        type: a.record_type || 'album',
+        cover: a.cover_big || a.cover_medium || null,
+      })).sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
+      const related = (relR.status === 'fulfilled' ? (relR.value?.json?.data || []) : []).map((ra) => ({
+        id: String(ra.id),
+        source: 'deezer',
+        name: ra.name || 'Исполнитель',
+        avatar: ra.picture_big || ra.picture_medium || null,
+        cover: ra.picture_big || ra.picture_medium || null,
+        followers: Number(ra.nb_fan || 0),
+      }));
+      return {
+        id: String(art.id),
+        source: 'deezer',
+        name: art.name || 'Исполнитель',
+        avatar: art.picture_xl || art.picture_big || art.picture_medium || null,
+        verified: Number(art.nb_fan || 0) >= 10000,
+        stats: { listeners: 0, followers: Number(art.nb_fan || 0) },
+        counts: { tracks: popular.length, albums: Number(art.nb_album || rawAlbums.length) },
+        description: '',
+        genres: [],
+        popular,
+        newReleases: rawAlbums.length ? [rawAlbums[0]] : [],
+        albums: rawAlbums.slice(1).length ? rawAlbums.slice(1) : rawAlbums,
+        feats: [],
+        related,
+      };
+    },
+
+    async resolveDirectUrl(track) {
+      let preview = track.previewUrl || '';
+      if (!preview && track.id) {
+        const r = await req({ url: `${DZ_API}/track/${encodeURIComponent(track.id)}`, headers: { 'User-Agent': WEB_UA }, timeoutMs: 10000 }).catch(() => null);
+        preview = r?.json?.preview || '';
+      }
+      if (preview) {
+        return { url: preview, headers: { 'User-Agent': WEB_UA }, isPreview: true };
+      }
+      throw new Error('Для этого трека Deezer недоступен открытый поток воспроизведения');
     },
   };
 
@@ -1096,7 +1558,8 @@ const NexoryApi = (() => {
     try {
       if (source === 'yandex') return await yandex.search(q);
       if (source === 'vk') return { ...(await vk.search(q)), playlists: [] };
-      if (source === 'soundcloud') return { ...(await soundcloud.search(q)), playlists: [] };
+      if (source === 'soundcloud') return await soundcloud.search(q);
+      if (source === 'deezer') return await deezer.search(q);
     } catch (e) {
       if (c.apiMode === 'auto' && c.gatewayUrl) {
         const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
@@ -1240,7 +1703,70 @@ const NexoryApi = (() => {
     if (track.source === 'yandex') return yandex.resolveDirectUrl(track);
     if (track.source === 'vk') return vk.resolveDirectUrl(track);
     if (track.source === 'soundcloud') return soundcloud.resolveDirectUrl(track);
+    if (track.source === 'deezer') return deezer.resolveDirectUrl(track);
     throw new Error('Неизвестный источник трека');
+  }
+
+  // Unified rich Artist Page loader (Yandex / Deezer / SoundCloud / Local fallback)
+  async function getArtistInfo({ id = '', name = '', source = '' } = {}) {
+    const cfg = NexoryStore.get();
+    const src = source || (cfg.yandexToken ? 'yandex' : 'deezer');
+
+    // Direct by ID when known
+    if (id && src === 'yandex') return yandex.getArtistInfo(id);
+    if (id && src === 'deezer') return deezer.getArtistInfo(id);
+    if (id && src === 'soundcloud') return soundcloud.getArtistInfo(id);
+
+    // Resolve by name across best available source (Yandex -> Deezer -> SoundCloud -> Local)
+    const cleanName = String(name || '').split(/,|feat\.|ft\.|&/i)[0].trim();
+    if (cleanName) {
+      const tryOrder = src === 'deezer'
+        ? ['deezer', 'yandex', 'soundcloud']
+        : (src === 'soundcloud' ? ['soundcloud', 'deezer', 'yandex'] : ['yandex', 'deezer', 'soundcloud']);
+      for (const s of tryOrder) {
+        if (s === 'yandex' && !cfg.yandexToken) continue;
+        try {
+          const sr = await search(cleanName, s);
+          const best = (sr?.artists || []).find((a) => String(a.name || '').toLowerCase() === cleanName.toLowerCase()) || sr?.artists?.[0];
+          if (best?.id) {
+            if (s === 'yandex') return await yandex.getArtistInfo(best.id);
+            if (s === 'deezer') return await deezer.getArtistInfo(best.id);
+            if (s === 'soundcloud') return await soundcloud.getArtistInfo(best.id);
+          }
+        } catch {}
+      }
+    }
+
+    // Local / cached tracks fallback so artist pages ALWAYS work even offline
+    const pool = [...(cfg.localTracks || []), ...(cfg.likes || []), ...(cfg.recent || []), ...(cfg.playlists || []).flatMap((p) => p.tracks || [])];
+    const ql = cleanName.toLowerCase();
+    const seen = new Set();
+    const tracks = [];
+    for (const t of pool) {
+      if (!t?.title) continue;
+      if (ql && !String(t.artist || '').toLowerCase().includes(ql)) continue;
+      const k = `${t.source || 'local'}:${t.id}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      tracks.push(t);
+    }
+    if (!tracks.length) throw new Error('Исполнитель не найден');
+    return {
+      id: id || cleanName,
+      source: src || 'local',
+      name: cleanName || name || 'Исполнитель',
+      avatar: tracks.find((x) => x.cover)?.cover || null,
+      verified: false,
+      stats: { listeners: 0, followers: 0 },
+      counts: { tracks: tracks.length, albums: 0 },
+      description: '',
+      genres: [],
+      popular: tracks,
+      newReleases: [],
+      albums: [],
+      feats: [],
+      related: [],
+    };
   }
 
   // Returns CORS-safe 127.0.0.1 URL for <audio crossorigin="anonymous"> + WebAudio FX!
@@ -1256,8 +1782,9 @@ const NexoryApi = (() => {
     if (cached?.filePath) {
       return window.NexoryDesktop.getFileUrl(cached.filePath);
     }
-    // 3. Remote stream -> register in Rust AudioProxy so <audio crossorigin="anonymous"> + WebAudio EQ work with ZERO CORS errors!
-    const { url, headers } = await resolveDirectUrl(track);
+    // 3. Remote stream -> HLS plays directly via hls.js (ACAO: *), progressive goes through Rust AudioProxy!
+    const { url, headers, isHls } = await resolveDirectUrl(track);
+    if (isHls) return `hls::${url}`;
     if (window.NexoryDesktop.isNative()) {
       const streamId = `${tKey}_${Date.now()}`;
       return window.NexoryDesktop.registerStreamUrl(streamId, url, headers || {});
@@ -1265,60 +1792,105 @@ const NexoryApi = (() => {
     return url;
   }
 
-  async function importPlaylist(url) {
-    const cleanUrl = String(url || '').trim();
+  async function importPlaylist(rawInput) {
+    const rawStr = String(rawInput || '').trim();
+    const urlMatch = rawStr.match(/https?:\/\/[^\s<>"']+/i);
+    let cleanUrl = urlMatch ? urlMatch[0].replace(/[),.;]+$/, '') : rawStr;
+    if (!/^https?:\/\//i.test(cleanUrl) && /(?:music\.yandex\.|vk\.com\/|music\.vk\.com\/|deezer\.com\/|soundcloud\.com\/|ya\.cc\/)/i.test(cleanUrl)) {
+      cleanUrl = `https://${cleanUrl}`;
+    }
+
+    // Resolve short links (ya.cc, clck.ru, on.soundcloud.com, dzr.page.link)
+    if (/^https?:\/\/(?:ya\.cc|clck\.ru|on\.soundcloud\.com|dzr\.page\.link)\//i.test(cleanUrl)) {
+      const red = await req({ url: cleanUrl, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }).catch(() => null);
+      if (red?.url && /^https?:\/\//i.test(red.url)) cleanUrl = red.url;
+    }
+
     const c = NexoryStore.get();
     if (/yandex\./i.test(cleanUrl)) {
       const oauth = cleanYm(c.yandexToken);
-      if (!oauth) throw new Error('Подключи токен Яндекс Музыки в Настройках → Интеграции');
       const albumM = cleanUrl.match(/\/album\/(\d+)/i);
       if (albumM) {
         const res = await yandex.getAlbumTracks(albumM[1]);
         if (res.tracks.length) return { id: `pl_${Date.now()}`, name: res.title, cover: res.cover, tracks: res.tracks };
       }
+      const mIframe = cleanUrl.match(/\/iframe\/playlist\/([^/?#]+)\/([^/?#]+)/i);
       const mFull = cleanUrl.match(/\/users\/([^/?#]+)\/playlists\/([^/?#]+)/i);
       const mShort = cleanUrl.match(/\/playlists\/([^/?#]+)/i);
-      const kind = mFull ? decodeURIComponent(mFull[2]) : (mShort ? decodeURIComponent(mShort[1]) : null);
-      let owner = mFull ? decodeURIComponent(mFull[1]) : null;
-      if (!owner && kind && !kind.includes('.')) {
-        const acc = await req({ url: `${YM}/account/status`, headers: ymHeaders(oauth) });
-        owner = String(acc.json?.result?.account?.uid || '');
+      const kind = mIframe ? decodeURIComponent(mIframe[2])
+        : (mFull ? decodeURIComponent(mFull[2]) : (mShort ? decodeURIComponent(mShort[1]) : null));
+      let owner = mIframe ? decodeURIComponent(mIframe[1]) : (mFull ? decodeURIComponent(mFull[1]) : null);
+      if (!owner && kind && !kind.includes('.') && oauth) {
+        const acc = await req({ url: `${YM}/account/status`, headers: ymHeaders(oauth) }).catch(() => null);
+        owner = String(acc?.json?.result?.account?.uid || '');
       }
       if (kind) {
         const urls = [];
-        if (!mFull) urls.push(`${YM}/playlist/${encodeURIComponent(kind)}?rich-tracks=true`);
-        if (owner) urls.push(`${YM}/users/${encodeURIComponent(owner)}/playlists/${encodeURIComponent(kind)}?rich-tracks=true`);
-        if (!mFull) urls.push(`${YM}/playlist/${encodeURIComponent(kind)}`);
+        if (kind.includes('.') || !owner) {
+          urls.push(`${YM}/playlist/${encodeURIComponent(kind)}?rich-tracks=true`);
+          urls.push(`${YM}/playlist/${encodeURIComponent(kind)}`);
+        }
+        if (owner) {
+          urls.push(`${YM}/users/${encodeURIComponent(owner)}/playlists/${encodeURIComponent(kind)}?rich-tracks=true`);
+          urls.push(`${YM}/users/${encodeURIComponent(owner)}/playlists/${encodeURIComponent(kind)}`);
+        }
 
         for (const u of urls) {
-          const r = await req({ url: u, headers: ymHeaders(oauth), timeoutMs: 25000 });
-          const pl = r.json?.result;
+          const r = await req({ url: u, headers: ymHeaders(oauth), timeoutMs: 25000 }).catch(() => null);
+          const pl = r?.json?.result;
           if (pl?.tracks?.length) {
             let tracks = pl.tracks.map((row) => {
               const t = row.track || row;
+              const rawId = t.id || row.id || '';
               return {
-                id: String(t.id || row.id).split(':')[0],
+                id: String(rawId).split(':')[0],
                 source: 'yandex',
-                title: t.title || 'Трек',
+                title: t.title || '',
                 artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+                artistId: t.artists?.[0]?.id != null ? String(t.artists[0].id) : '',
                 album: t.albums?.[0]?.title || '',
                 cover: ymCover(t),
                 durationMs: t.durationMs || 0,
               };
-            });
+            }).filter((x) => x.id);
+            // Hydrate missing metadata / covers (handles Yandex Desktop playlists >150 tracks with stub rows!)
             tracks = await yandex.enrichCovers(oauth, tracks);
+            tracks = tracks.map((t) => ({ ...t, title: t.title || 'Трек' }));
             return {
               id: `pl_${Date.now()}`,
               name: pl.title || 'Плейлист Яндекса',
-              cover: ymCover(pl) || tracks.find((x) => x.cover)?.cover || null,
+              cover: ymCover(pl, '400x400') || tracks.find((x) => x.cover)?.cover || null,
               tracks,
             };
           }
         }
       }
-      throw new Error('Плейлист Яндекса не найден или скрыт настройками приватности');
+      throw new Error('Плейлист Яндекса не найден или скрыт настройками приватности (открой доступ по ссылке в Яндекс Музыке)');
     }
-    const vkM = url.match(/(?:music\.vk\.com\/playlist|vk\.com\/music\/playlist|audio_playlist)(-?\d+)_(\d+)(?:_([a-zA-Z0-9_-]+))?/i);
+
+    // Deezer playlist or album link
+    const dzPl = cleanUrl.match(/deezer\.com\/(?:[a-z]{2}\/)?playlist\/(\d+)/i);
+    if (dzPl) {
+      const res = await deezer.getPlaylistTracks(dzPl[1]);
+      if (res.tracks.length) return { id: `pl_${Date.now()}`, name: res.title, cover: res.cover, tracks: res.tracks };
+    }
+    const dzAl = cleanUrl.match(/deezer\.com\/(?:[a-z]{2}\/)?album\/(\d+)/i);
+    if (dzAl) {
+      const res = await deezer.getAlbumTracks(dzAl[1]);
+      if (res.tracks.length) return { id: `pl_${Date.now()}`, name: res.title, cover: res.cover, tracks: res.tracks };
+    }
+
+    // SoundCloud playlist / set link
+    if (/soundcloud\.com\//i.test(cleanUrl)) {
+      const res = await soundcloud._apiGet('/resolve', { url: cleanUrl }).catch(() => null);
+      const obj = res?.json;
+      if (obj?.kind === 'playlist' && obj?.id) {
+        const pl = await soundcloud.getPlaylistTracks(obj.id);
+        if (pl.tracks.length) return { id: `pl_${Date.now()}`, name: pl.title, cover: pl.cover, tracks: pl.tracks };
+      }
+    }
+
+    const vkM = cleanUrl.match(/(?:music\.vk\.com\/playlist|vk\.com\/music\/playlist|audio_playlist)(-?\d+)_(\d+)(?:_([a-zA-Z0-9_-]+))?/i);
     if (vkM && c.vkToken) {
       const params = { owner_id: vkM[1], album_id: vkM[2], access_token: c.vkToken.trim(), count: '500', v: '5.131' };
       if (vkM[3]) params.access_key = vkM[3];
@@ -1342,10 +1914,10 @@ const NexoryApi = (() => {
       if (tracks.length) return { id: `pl_${Date.now()}`, name: 'VK плейлист', tracks };
     }
     if (c.gatewayUrl) {
-      const gw = await postGateway('/playlist/import', { url, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken } });
+      const gw = await postGateway('/playlist/import', { url: cleanUrl, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken } });
       return gw.playlist || gw;
     }
-    throw new Error('Не удалось импортировать плейлист. Проверь ссылку и токен нужной площадки.');
+    throw new Error('Не удалось импортировать плейлист. Проверь ссылку и доступ к плейлисту.');
   }
 
   function parseLrc(raw) {
@@ -1506,7 +2078,9 @@ const NexoryApi = (() => {
     yandex,
     vk,
     soundcloud,
+    deezer,
     search,
+    getArtistInfo,
     resolveDirectUrl,
     resolvePlayableUrl,
     waveFetch: (opts) => yandex.waveFetch(opts),

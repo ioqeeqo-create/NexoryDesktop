@@ -118,6 +118,7 @@ window.NexoryLibraryUI = (() => {
     if (t.source === 'local') return t.format || 'LOCAL';
     if (t.source === 'vk') return 'VK';
     if (t.source === 'soundcloud') return 'SC';
+    if (t.source === 'deezer') return 'DZ';
     return 'YM';
   }
 
@@ -907,28 +908,66 @@ window.NexoryLibraryUI = (() => {
     } else if (libTab === 'artists') {
       if (foldersRow) foldersRow.classList.add('hidden');
       const artMap = new Map();
+      // 1. Subscribed artists first (from 1:1 Dotify Artist Page)
+      for (const sa of (cfg.subscribedArtists || [])) {
+        if (!sa?.name) continue;
+        if (q && !sa.name.toLowerCase().includes(q)) continue;
+        if (srcFilter !== 'all' && sa.source && sa.source !== srcFilter) continue;
+        const k = sa.name.toLowerCase();
+        artMap.set(k, {
+          id: sa.id || '',
+          source: sa.source || 'yandex',
+          name: sa.name,
+          avatar: sa.avatar || sa.cover || null,
+          cover: sa.avatar || sa.cover || null,
+          followers: Number(sa.followers || 0),
+          subscribed: true,
+          tracks: [],
+        });
+      }
+      // 2. Artists from saved/local/liked tracks
       for (const t of allKnownTracks(cfg).filter(matchTrack)) {
         const name = (t.artist || '').split(',')[0].trim();
         if (!name || name === '—') continue;
         const k = name.toLowerCase();
-        if (!artMap.has(k)) artMap.set(k, { name, cover: t.cover, tracks: [] });
+        if (!artMap.has(k)) {
+          artMap.set(k, {
+            id: t.artistId || '',
+            source: t.source || '',
+            name,
+            avatar: t.cover || null,
+            cover: t.cover || null,
+            followers: 0,
+            subscribed: false,
+            tracks: [],
+          });
+        }
         const item = artMap.get(k);
-        if (!item.cover && t.cover) item.cover = t.cover;
+        if (!item.id && t.artistId) item.id = t.artistId;
+        if (!item.cover && t.cover) { item.cover = t.cover; item.avatar = t.cover; }
         item.tracks.push(t);
       }
       const artists = Array.from(artMap.values());
       if (libSort === 'alpha') artists.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
-      else artists.sort((a, b) => b.tracks.length - a.tracks.length);
+      else artists.sort((a, b) => (Number(b.subscribed) - Number(a.subscribed)) || (b.tracks.length - a.tracks.length));
 
-      cards = artists.map((a) => `
-        <div class="lib-card" data-open-artist="${esc(a.name)}">
-          <div class="lib-card-art artist-round">
-            ${coverHtml(a.cover)}
-            <button class="lib-card-hover-play" data-artist-play="${esc(a.name)}" title="Слушать исполнителя"><span class="ico ico-sm ico-play"></span></button>
-          </div>
-          <div class="lib-card-title" style="text-align:center">${esc(a.name)}</div>
-          <div class="lib-card-count" style="text-align:center">${a.tracks.length} треков</div>
-        </div>`);
+      cards = artists.map((a) => {
+        const subLabel = a.subscribed
+          ? (a.tracks.length ? `Подписка · ${a.tracks.length} тр.` : 'Вы подписаны')
+          : `${a.tracks.length} треков`;
+        if (window.NexoryArtistUI?.renderArtistCardHtml) {
+          return window.NexoryArtistUI.renderArtistCardHtml(a, { subtitle: subLabel });
+        }
+        return `
+          <div class="lib-card" data-open-artist="${esc(a.name)}">
+            <div class="lib-card-art artist-round">
+              ${coverHtml(a.cover)}
+              <button class="lib-card-hover-play" data-artist-play="${esc(a.name)}" title="Слушать исполнителя"><span class="ico ico-sm ico-play"></span></button>
+            </div>
+            <div class="lib-card-title" style="text-align:center">${esc(a.name)}</div>
+            <div class="lib-card-count" style="text-align:center">${esc(subLabel)}</div>
+          </div>`;
+      });
     }
 
     if (!cards.length) {
@@ -1572,6 +1611,7 @@ window.NexoryLibraryUI = (() => {
           <option value="yandex">Яндекс Музыка</option>
           <option value="vk">VK Музыка</option>
           <option value="soundcloud">SoundCloud</option>
+          <option value="deezer">Deezer</option>
           <option value="local">Локальные</option>
         </select>`;
       const ta = $('import-text-input');
@@ -1603,6 +1643,7 @@ window.NexoryLibraryUI = (() => {
           <option value="yandex">Яндекс Музыка</option>
           <option value="vk">VK Музыка</option>
           <option value="soundcloud">SoundCloud</option>
+          <option value="deezer">Deezer</option>
           <option value="local">Локальные</option>
         </select>`;
       const prev = document.createElement('div');
@@ -2105,6 +2146,25 @@ window.NexoryLibraryUI = (() => {
         const tracks = allKnownTracks(cfg).filter((t) => (t.album || '').trim() === title);
         if (typeof deps.onOpenAlbum === 'function') deps.onOpenAlbum(title, tracks);
         else renderDetail({ type: 'album', title, cover: tracks.find((t) => t.cover)?.cover, tracks }, cfg);
+        return;
+      }
+
+      const dotArt = e.target.closest('.dot-artist-card');
+      if (dotArt) {
+        const ref = {
+          id: dotArt.dataset.dotArtistId || '',
+          name: dotArt.dataset.dotArtistName || '',
+          source: dotArt.dataset.dotArtistSrc || '',
+        };
+        const qBtn = e.target.closest('[data-art-quick]');
+        if (qBtn) {
+          e.stopPropagation();
+          window.NexoryArtistUI?.quickActionArtist?.(ref, qBtn.dataset.artQuick);
+          return;
+        }
+        const tracks = allKnownTracks(cfg).filter((t) => (t.artist || '').toLowerCase().includes(ref.name.toLowerCase()));
+        if (typeof deps.onOpenArtist === 'function') deps.onOpenArtist(ref, tracks);
+        else window.NexoryArtistUI?.openArtist?.(ref);
         return;
       }
 

@@ -117,6 +117,7 @@ fn default_timeout() -> u64 {
 struct HttpResponse {
     ok: bool,
     status: u16,
+    url: String,
     text: String,
     json: Option<serde_json::Value>,
     error: Option<String>,
@@ -157,11 +158,13 @@ async fn http_request(
         Ok(res) => {
             let status = res.status().as_u16();
             let ok = res.status().is_success();
+            let final_url = res.url().to_string();
             let text = res.text().await.unwrap_or_default();
             let json = serde_json::from_str::<serde_json::Value>(&text).ok();
             Ok(HttpResponse {
                 ok,
                 status,
+                url: final_url,
                 text,
                 json,
                 error: None,
@@ -170,6 +173,7 @@ async fn http_request(
         Err(e) => Ok(HttpResponse {
             ok: false,
             status: 0,
+            url: String::new(),
             text: String::new(),
             json: None,
             error: Some(e.to_string()),
@@ -997,6 +1001,72 @@ async fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn deezer_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("deezer-auth") {
+        let _ = existing.close();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let login_url = "https://www.deezer.com/login"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+    let cookie_url = "https://www.deezer.com/"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let init_js = r#"
+        (function() {
+            function injectHint() {
+                if (document.getElementById('nx-dz-oauth-hint') || !document.body) return;
+                var d = document.createElement('div');
+                d.id = 'nx-dz-oauth-hint';
+                d.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:999999;background:#8B5CF6;color:#fff;padding:10px 18px;border-radius:999px;font:600 13px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.48);pointer-events:none;max-width:92vw;text-align:center;';
+                d.textContent = 'Nexory: Войдите в аккаунт Deezer — сессия (ARL) подхватится автоматически';
+                document.body.appendChild(d);
+            }
+            injectHint();
+            setInterval(injectHint, 800);
+        })();
+    "#;
+
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        "deezer-auth",
+        tauri::WebviewUrl::External(login_url),
+    )
+    .title("Вход в Deezer")
+    .inner_size(500.0, 720.0)
+    .center()
+    .resizable(true)
+    .initialization_script(init_js)
+    .build()
+    .map_err(|e| e.to_string())?;
+
+    let _ = win.set_focus();
+
+    // Poll HttpOnly `arl` cookie directly from WebView2 (identical to Dotify's native Deezer sign-in!)
+    let app_poll = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..450 {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            let Some(w) = app_poll.get_webview_window("deezer-auth") else {
+                break;
+            };
+            if let Ok(cookies) = w.cookies_for_url(cookie_url.clone()) {
+                if let Some(c) = cookies.iter().find(|c| c.name() == "arl" && c.value().trim().len() >= 60) {
+                    let arl = c.value().trim().to_string();
+                    let _ = app_poll.emit_to("main", "deezer-arl-token", arl);
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    let _ = w.close();
+                    break;
+                }
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
 async fn discord_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("discord-auth") {
         let _ = existing.close();
@@ -1574,6 +1644,7 @@ fn main() {
             get_gpu_accel_state,
             relaunch_app,
             yandex_oauth_login,
+            deezer_oauth_login,
             discord_oauth_login,
             check_app_update,
             install_app_update
