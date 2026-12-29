@@ -1320,12 +1320,14 @@ const NexoryApi = (() => {
         const tr = await soundcloud._apiGet(`/tracks/${encodeURIComponent(track.id)}`);
         trans = tr?.json?.media?.transcodings || [];
       }
-      // Prefer progressive MP3 first (instant native <audio>), then HLS AAC/MP3 (handled seamlessly via hls.js!)
-      const prog = trans.find((x) => x.format?.protocol === 'progressive' && !x.snipped);
-      const hls = trans.find((x) => x.format?.protocol === 'hls' && String(x.format?.mime_type || '').includes('mp4'))
-        || trans.find((x) => x.format?.protocol === 'hls')
-        || trans[0];
-      const pick = prog || hls;
+      // Prefer HLS first so playback goes through Rust /hls + /hls-seg (12KB fresh-TCP chunked proxy,
+      // immune to 16KB CloudFront/SoundCloud ISP stalls), falling back to progressive if HLS absent.
+      const hls = trans.find((x) => x.format?.protocol === 'hls' && !x.snipped && String(x.format?.mime_type || '').includes('mp4'))
+        || trans.find((x) => x.format?.protocol === 'hls' && !x.snipped)
+        || trans.find((x) => x.format?.protocol === 'hls');
+      const prog = trans.find((x) => x.format?.protocol === 'progressive' && !x.snipped)
+        || trans.find((x) => x.format?.protocol === 'progressive');
+      const pick = hls || prog || trans[0];
       if (!pick?.url) throw new Error('Нет доступного аудиопотока SoundCloud для этого трека');
       const sep = pick.url.includes('?') ? '&' : '?';
       const sr = await req({
@@ -1370,6 +1372,7 @@ const NexoryApi = (() => {
         headers: {
           Cookie: `arl=${clean}`,
           'User-Agent': WEB_UA,
+          'Accept-Language': 'en-US,en;q=0.9',
           Accept: 'application/json',
         },
         timeoutMs: 12000,
@@ -1707,18 +1710,24 @@ const NexoryApi = (() => {
     throw new Error('Неизвестный источник трека');
   }
 
-  // Unified rich Artist Page loader (Yandex / Deezer / SoundCloud / Local fallback)
+  // Unified rich Artist Page loader (Yandex / Deezer / SoundCloud / Local fallback — NEVER silently fails!)
   async function getArtistInfo({ id = '', name = '', source = '' } = {}) {
     const cfg = NexoryStore.get();
     const src = source || (cfg.yandexToken ? 'yandex' : 'deezer');
+    const cleanId = String(id || '').trim();
+    const isNumericId = /^\d+$/.test(cleanId);
 
-    // Direct by ID when known
-    if (id && src === 'yandex') return yandex.getArtistInfo(id);
-    if (id && src === 'deezer') return deezer.getArtistInfo(id);
-    if (id && src === 'soundcloud') return soundcloud.getArtistInfo(id);
+    // 1. Direct by numeric ID when known (wrapped in try/catch so errors fall through cleanly!)
+    if (isNumericId) {
+      try {
+        if (src === 'yandex') return await yandex.getArtistInfo(cleanId);
+        if (src === 'deezer') return await deezer.getArtistInfo(cleanId);
+        if (src === 'soundcloud') return await soundcloud.getArtistInfo(cleanId);
+      } catch {}
+    }
 
-    // Resolve by name across best available source (Yandex -> Deezer -> SoundCloud -> Local)
-    const cleanName = String(name || '').split(/,|feat\.|ft\.|&/i)[0].trim();
+    // 2. Resolve by name across best available source (Yandex -> Deezer -> SoundCloud)
+    const cleanName = String(name || '').split(/,|feat\.|ft\.|&|·/i)[0].trim();
     if (cleanName) {
       const tryOrder = src === 'deezer'
         ? ['deezer', 'yandex', 'soundcloud']
@@ -1782,9 +1791,16 @@ const NexoryApi = (() => {
     if (cached?.filePath) {
       return window.NexoryDesktop.getFileUrl(cached.filePath);
     }
-    // 3. Remote stream -> HLS plays directly via hls.js (ACAO: *), progressive goes through Rust AudioProxy!
+    // 3. Remote stream -> HLS goes through our 12KB-chunked Rust HLS proxy (fixes CloudFront/SoundCloud 16KB DPI stall!), progressive through Rust AudioProxy!
     const { url, headers, isHls } = await resolveDirectUrl(track);
-    if (isHls) return `hls::${url}`;
+    if (isHls) {
+      if (window.NexoryDesktop.isNative() && typeof window.NexoryDesktop.registerHlsUrl === 'function') {
+        const streamId = `hls_${tKey}_${Date.now()}`;
+        const localM3u = await window.NexoryDesktop.registerHlsUrl(streamId, url, headers || {});
+        return `hls::${localM3u}`;
+      }
+      return `hls::${url}`;
+    }
     if (window.NexoryDesktop.isNative()) {
       const streamId = `${tKey}_${Date.now()}`;
       return window.NexoryDesktop.registerStreamUrl(streamId, url, headers || {});

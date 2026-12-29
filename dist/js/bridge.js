@@ -52,6 +52,7 @@ window.NexoryDesktop = (() => {
     // Local Audio Proxy
     getProxyPort: () => invoke('get_proxy_port'),
     registerStreamUrl: (id, url, headers = {}) => invoke('register_stream_url', { id, url, headers }),
+    registerHlsUrl: (id, url, headers = {}) => invoke('register_hls_url', { id, url, headers }),
     getFileUrl: (path) => invoke('get_file_url', { path }),
     getAssetUrl: (path) => invoke('get_asset_url', { path }),
 

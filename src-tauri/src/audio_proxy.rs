@@ -18,7 +18,10 @@ pub struct AudioProxy {
 }
 
 impl AudioProxy {
-    pub async fn start(http: Arc<RwLock<reqwest::Client>>) -> Result<Self, String> {
+    pub async fn start(
+        http: Arc<RwLock<reqwest::Client>>,
+        http_nopool: Arc<RwLock<reqwest::Client>>,
+    ) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| format!("Audio proxy bind failed: {e}"))?;
@@ -26,14 +29,16 @@ impl AudioProxy {
         let streams = Arc::new(Mutex::new(HashMap::<String, StreamEntry>::new()));
         let streams_bg = streams.clone();
         let http_bg = http.clone();
+        let nopool_bg = http_nopool.clone();
 
         tokio::spawn(async move {
             loop {
                 if let Ok((sock, _)) = listener.accept().await {
                     let st = streams_bg.clone();
                     let hc = http_bg.clone();
+                    let np = nopool_bg.clone();
                     tokio::spawn(async move {
-                        let _ = handle_conn(sock, st, hc).await;
+                        let _ = handle_conn(sock, st, hc, np, port).await;
                     });
                 }
             }
@@ -53,6 +58,16 @@ impl AudioProxy {
             map.insert(id.clone(), StreamEntry { url, headers });
         }
         format!("http://127.0.0.1:{}/stream?id={}", self.port, urlencoding::encode(&id))
+    }
+
+    pub fn register_hls(&self, id: String, url: String, headers: HashMap<String, String>) -> String {
+        if let Ok(mut map) = self.streams.lock() {
+            if map.len() > 128 {
+                map.clear();
+            }
+            map.insert(id.clone(), StreamEntry { url, headers });
+        }
+        format!("http://127.0.0.1:{}/hls?id={}", self.port, urlencoding::encode(&id))
     }
 
     pub fn file_url(&self, path: &str) -> String {
@@ -147,10 +162,153 @@ async fn write_simple(sock: &mut TcpStream, status: &str, body: &[u8]) {
     }
 }
 
+fn resolve_hls_uri(base: &str, raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return trimmed.to_string();
+    }
+    if let Ok(base_url) = reqwest::Url::parse(base) {
+        if let Ok(joined) = base_url.join(trimmed) {
+            return joined.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn rewrite_m3u8(manifest: &str, base_url: &str, port: u16) -> String {
+    let mut out = String::with_capacity(manifest.len() + 512);
+    for line in manifest.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            out.push('\n');
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            // Rewrite URI="..." inside #EXT-X-MAP or #EXT-X-KEY
+            if let Some(pos) = line.find("URI=\"") {
+                let before = &line[..pos + 5];
+                let rest = &line[pos + 5..];
+                if let Some(end_q) = rest.find('"') {
+                    let orig_uri = &rest[..end_q];
+                    let after = &rest[end_q..];
+                    let abs = resolve_hls_uri(base_url, orig_uri);
+                    let proxied = format!(
+                        "http://127.0.0.1:{port}/hls-seg?u={}",
+                        urlencoding::encode(&abs)
+                    );
+                    out.push_str(before);
+                    out.push_str(&proxied);
+                    out.push_str(after);
+                    out.push('\n');
+                    continue;
+                }
+            }
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            let abs = resolve_hls_uri(base_url, trimmed);
+            out.push_str(&format!(
+                "http://127.0.0.1:{port}/hls-seg?u={}\n",
+                urlencoding::encode(&abs)
+            ));
+        }
+    }
+    out
+}
+
+async fn fetch_range_chunk(
+    client: &reqwest::Client,
+    url: &str,
+    start: u64,
+    end: u64,
+) -> Result<(u16, Option<u64>, String, Vec<u8>), String> {
+    let range_val = format!("bytes={start}-{end}");
+    for attempt in 0..3 {
+        // Fresh HTTP/1.1 TCP connection per 12KB chunk (Connection: close + no pool)
+        // prevents per-TCP-socket 16KB ISP DPI stalls on CloudFront/SoundCloud media.
+        let req = client
+            .get(url)
+            .header(reqwest::header::RANGE, &range_val)
+            .header(reqwest::header::CONNECTION, "close")
+            .header(
+                reqwest::header::USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            )
+            .timeout(std::time::Duration::from_secs(6));
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                let ctype = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("audio/mp4")
+                    .to_string();
+                let total = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.rsplit_once('/'))
+                    .and_then(|(_, tot)| tot.trim().parse::<u64>().ok());
+                if let Ok(bytes) = resp.bytes().await {
+                    return Ok((status, total, ctype, bytes.to_vec()));
+                }
+            }
+            Err(e) if attempt == 2 => return Err(e.to_string()),
+            Err(_) => {}
+        }
+    }
+    Err("chunk fetch failed".to_string())
+}
+
+async fn fetch_segment_chunked(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<(String, Vec<u8>), String> {
+    const CHUNK: u64 = 12288; // 12 KB chunks cleanly avoid 16 KB ISP DPI stalls on CloudFront/SoundCloud!
+    let (status, total_opt, ctype, first_bytes) =
+        fetch_range_chunk(client, url, 0, CHUNK - 1).await?;
+
+    if status == 200 || total_opt.is_none() {
+        return Ok((ctype, first_bytes));
+    }
+    let total = total_opt.unwrap_or(first_bytes.len() as u64);
+    if (first_bytes.len() as u64) >= total {
+        return Ok((ctype, first_bytes));
+    }
+
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    let mut off = first_bytes.len() as u64;
+    while off < total {
+        let end = (off + CHUNK - 1).min(total - 1);
+        ranges.push((off, end));
+        off = end + 1;
+    }
+
+    let mut out = Vec::with_capacity(total as usize);
+    out.extend_from_slice(&first_bytes);
+
+    // Download remaining 12KB chunks in parallel batches of 6 (~150-250ms per 10s audio segment)
+    for batch in ranges.chunks(6) {
+        let futs = batch
+            .iter()
+            .map(|&(s, e)| fetch_range_chunk(client, url, s, e));
+        let results = futures_util::future::join_all(futs).await;
+        for res in results {
+            let (_, _, _, data) = res?;
+            out.extend_from_slice(&data);
+        }
+    }
+
+    Ok((ctype, out))
+}
+
 async fn handle_conn(
     mut sock: TcpStream,
     streams: Arc<Mutex<HashMap<String, StreamEntry>>>,
     http: Arc<RwLock<reqwest::Client>>,
+    http_nopool: Arc<RwLock<reqwest::Client>>,
+    port: u16,
 ) -> Result<(), String> {
     let mut buf = vec![0u8; 8192];
     let n = sock.read(&mut buf).await.map_err(|e| e.to_string())?;
@@ -312,6 +470,96 @@ async fn handle_conn(
                     }
                     Err(_) => break,
                 }
+            }
+        }
+        return Ok(());
+    }
+
+    if target.starts_with("/hls?") {
+        let id = match parse_query_param(target, "id") {
+            Some(i) => i,
+            None => {
+                write_simple(&mut sock, "400 Bad Request", b"missing id").await;
+                return Ok(());
+            }
+        };
+        let entry = {
+            let map = streams.lock().map_err(|e| e.to_string())?;
+            map.get(&id).cloned()
+        };
+        let entry = match entry {
+            Some(e) => e,
+            None => {
+                write_simple(&mut sock, "404 Not Found", b"unknown hls stream").await;
+                return Ok(());
+            }
+        };
+        let client = http_nopool.read().map_err(|e| e.to_string())?.clone();
+        // Use chunked fetch if manifest itself is >16KB (long tracks / podcasts)
+        let text = match client
+            .get(&entry.url)
+            .header(reqwest::header::CONNECTION, "close")
+            .header(
+                reqwest::header::USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            )
+            .timeout(std::time::Duration::from_secs(7))
+            .send()
+            .await
+        {
+            Ok(r) => match r.text().await {
+                Ok(t) if !t.is_empty() => t,
+                _ => match fetch_segment_chunked(&client, &entry.url).await {
+                    Ok((_, b)) => String::from_utf8_lossy(&b).to_string(),
+                    Err(e) => {
+                        write_simple(&mut sock, "502 Bad Gateway", e.as_bytes()).await;
+                        return Ok(());
+                    }
+                },
+            },
+            Err(_) => match fetch_segment_chunked(&client, &entry.url).await {
+                Ok((_, b)) => String::from_utf8_lossy(&b).to_string(),
+                Err(e) => {
+                    write_simple(&mut sock, "502 Bad Gateway", e.as_bytes()).await;
+                    return Ok(());
+                }
+            },
+        };
+        let rewritten = rewrite_m3u8(&text, &entry.url, port);
+        let body = rewritten.as_bytes();
+        let hdr = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = sock.write_all(hdr.as_bytes()).await;
+        if !method.eq_ignore_ascii_case("HEAD") {
+            let _ = sock.write_all(body).await;
+        }
+        return Ok(());
+    }
+
+    if target.starts_with("/hls-seg?") {
+        let seg_url = match parse_query_param(target, "u") {
+            Some(u) if u.starts_with("http://") || u.starts_with("https://") => u,
+            _ => {
+                write_simple(&mut sock, "400 Bad Request", b"missing url").await;
+                return Ok(());
+            }
+        };
+        let client = http_nopool.read().map_err(|e| e.to_string())?.clone();
+        match fetch_segment_chunked(&client, &seg_url).await {
+            Ok((ctype, bytes)) => {
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=300\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                if !method.eq_ignore_ascii_case("HEAD") {
+                    let _ = sock.write_all(&bytes).await;
+                }
+            }
+            Err(e) => {
+                write_simple(&mut sock, "502 Bad Gateway", e.as_bytes()).await;
             }
         }
         return Ok(());

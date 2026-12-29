@@ -264,6 +264,22 @@ pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, Str
     b.build().map_err(|e| e.to_string())
 }
 
+pub fn build_http_nopool_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+    let mut b = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+        .http1_only()
+        .pool_max_idle_per_host(0)
+        .connect_timeout(Duration::from_secs(8));
+    if let Some(raw) = proxy_url {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let proxy = reqwest::Proxy::all(trimmed).map_err(|e| format!("Некорректный прокси: {e}"))?;
+            b = b.proxy(proxy);
+        }
+    }
+    b.build().map_err(|e| e.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayConfig {

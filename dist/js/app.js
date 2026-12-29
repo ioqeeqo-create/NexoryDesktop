@@ -877,7 +877,7 @@
             <div class="recent-cover-wrap">${coverHtml(t.cover)}</div>
             <div class="recent-meta">
               <div class="recent-title">${escHtml(t.title)}</div>
-              <div class="recent-artist">${escHtml(t.artist)}</div>
+              <div class="recent-artist artist-link-click" data-click-artist="${escHtml(t.artist)}" data-click-artist-id="${escHtml(t.artistId || '')}" data-click-artist-src="${escHtml(t.source || '')}">${escHtml(t.artist)}</div>
             </div>
             <div class="recent-right">${right}</div>
           </div>`;
@@ -935,7 +935,7 @@
           <div class="cover-play-badge"><span class="ico ico-sm ico-play"></span></div>
         </div>
         <div class="cover-title">${escHtml(t.title)}</div>
-        <div class="cover-artist">${escHtml(t.artist)}</div>
+        <div class="cover-artist artist-link-click" data-click-artist="${escHtml(t.artist)}" data-click-artist-id="${escHtml(t.artistId || '')}" data-click-artist-src="${escHtml(t.source || '')}">${escHtml(t.artist)}</div>
       </div>`;
   }
 
@@ -959,7 +959,7 @@
           <div class="track-row-cover">${coverHtml(t.cover)}</div>
           <div class="track-row-info">
             <div class="track-row-title">${escHtml(t.title)}</div>
-            <div class="track-row-artist">${escHtml(t.artist)}</div>
+            <div class="track-row-artist artist-link-click" data-click-artist="${escHtml(t.artist)}" data-click-artist-id="${escHtml(t.artistId || '')}" data-click-artist-src="${escHtml(t.source || '')}">${escHtml(t.artist)}</div>
           </div>
           <span class="track-src-badge">${sourceBadgeLabel(t)}</span>
           <div class="recent-dur" style="min-width:34px;text-align:right">
@@ -1168,7 +1168,7 @@
         <div class="track-row-cover">${coverHtml(t.cover)}</div>
         <div class="track-row-info">
           <div class="track-row-title">${escHtml(t.title)}</div>
-          <div class="track-row-artist">${escHtml(t.artist)}${t.album ? ` · ${escHtml(t.album)}` : ''}</div>
+          <div class="track-row-artist"><span class="artist-link-click" data-click-artist="${escHtml(t.artist)}" data-click-artist-id="${escHtml(t.artistId || '')}" data-click-artist-src="${escHtml(t.source || '')}">${escHtml(t.artist)}</span>${t.album ? ` · ${escHtml(t.album)}` : ''}</div>
         </div>
         <span class="track-src-badge">${sourceBadgeLabel(t)}</span>
         <div class="recent-dur" style="min-width:34px;text-align:right">
@@ -3973,6 +3973,26 @@
     };
     wireCanvasSeek($('fp-seek-wrap'));
     wireCanvasSeek($('np-seek-wrap'));
+
+    // Global click delegation for ANY clickable artist name ([data-click-artist]) across Home, Search, Queue, Library
+    document.addEventListener('click', (e) => {
+      const aEl = e.target.closest('[data-click-artist]');
+      if (!aEl) return;
+      const name = String(aEl.dataset.clickArtist || '').trim();
+      if (!name || name === '—') return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeTopSearch();
+      if (st.fpOpen) closeFullPlayer();
+      window.NexoryArtistUI?.openArtist?.(
+        {
+          id: aEl.dataset.clickArtistId || '',
+          name,
+          source: aEl.dataset.clickArtistSrc || '',
+        },
+        { prevView: st.view, pushHistory: st.view === 'artist' }
+      );
+    }, true);
 
     // Clickable artist links in Dock, Main Player & Full Player -> open 1:1 Dotify Artist Page!
     const openCurrentTrackArtist = (e) => {

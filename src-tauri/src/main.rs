@@ -36,6 +36,7 @@ struct AppState {
     overlay_follow: Mutex<bool>,
     last_overlay_cfg: Mutex<Option<OverlayConfig>>,
     http: Arc<RwLock<reqwest::Client>>,
+    http_nopool: Arc<RwLock<reqwest::Client>>,
     db: Arc<Database>,
     proxy: AudioProxy,
     discord: DiscordState,
@@ -304,6 +305,18 @@ fn register_stream_url(
 }
 
 #[tauri::command]
+fn register_hls_url(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+) -> String {
+    state
+        .proxy
+        .register_hls(id, url, headers.unwrap_or_default())
+}
+
+#[tauri::command]
 fn get_file_url(state: tauri::State<'_, AppState>, path: String) -> String {
     state.proxy.file_url(&path)
 }
@@ -556,8 +569,15 @@ fn get_autostart() -> bool {
 #[tauri::command]
 fn set_proxy(state: tauri::State<'_, AppState>, proxy_url: String) -> Result<bool, String> {
     let new_client = system::build_http_client(Some(&proxy_url))?;
-    let mut guard = state.http.write().map_err(|e| e.to_string())?;
-    *guard = new_client;
+    let new_nopool = system::build_http_nopool_client(Some(&proxy_url))?;
+    {
+        let mut guard = state.http.write().map_err(|e| e.to_string())?;
+        *guard = new_client;
+    }
+    {
+        let mut guard = state.http_nopool.write().map_err(|e| e.to_string())?;
+        *guard = new_nopool;
+    }
     let _ = state.db.set_kv("proxyUrl", &proxy_url);
     Ok(true)
 }
@@ -1001,34 +1021,59 @@ async fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn deezer_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
+async fn deezer_oauth_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("deezer-auth") {
         let _ = existing.close();
         tokio::time::sleep(Duration::from_millis(120)).await;
     }
-    let login_url = "https://www.deezer.com/login"
+    // Use /en/login/ directly so Deezer does NOT redirect to the /ru/ geo-block page!
+    let login_url = "https://account.deezer.com/en/login/"
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
-    let cookie_url = "https://www.deezer.com/"
+    let cookie_url_main = "https://www.deezer.com/"
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
+    let cookie_url_acc = "https://account.deezer.com/"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let saved_proxy = state
+        .db
+        .get_kv("proxyUrl")
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let init_js = r#"
         (function() {
             function injectHint() {
-                if (document.getElementById('nx-dz-oauth-hint') || !document.body) return;
-                var d = document.createElement('div');
-                d.id = 'nx-dz-oauth-hint';
-                d.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:999999;background:#8B5CF6;color:#fff;padding:10px 18px;border-radius:999px;font:600 13px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.48);pointer-events:none;max-width:92vw;text-align:center;';
-                d.textContent = 'Nexory: Войдите в аккаунт Deezer — сессия (ARL) подхватится автоматически';
-                document.body.appendChild(d);
+                if (!document.body) return;
+                var d = document.getElementById('nx-dz-oauth-hint');
+                if (!d) {
+                    d = document.createElement('div');
+                    d.id = 'nx-dz-oauth-hint';
+                    d.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:999999;background:#8B5CF6;color:#fff;padding:10px 18px;border-radius:999px;font:600 12.5px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.48);pointer-events:none;max-width:92vw;text-align:center;';
+                    document.body.appendChild(d);
+                }
+                var txt = (document.body.innerText || '').toLowerCase();
+                if (txt.indexOf('not yet available in your country') !== -1 || txt.indexOf('недоступен в вашей стране') !== -1) {
+                    d.style.background = '#ea580c';
+                    d.textContent = 'Deezer ограничил вход с РФ IP — включи VPN/прокси в Настройках или вставь ARL вручную. Поиск Deezer работает и без входа!';
+                } else {
+                    d.style.background = '#8B5CF6';
+                    d.textContent = 'Nexory: Войдите в аккаунт Deezer — сессия (ARL) подхватится автоматически';
+                }
             }
             injectHint();
-            setInterval(injectHint, 800);
+            setInterval(injectHint, 900);
         })();
     "#;
 
-    let win = tauri::WebviewWindowBuilder::new(
+    let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "deezer-auth",
         tauri::WebviewUrl::External(login_url),
@@ -1037,13 +1082,18 @@ async fn deezer_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
     .inner_size(500.0, 720.0)
     .center()
     .resizable(true)
-    .initialization_script(init_js)
-    .build()
-    .map_err(|e| e.to_string())?;
+    .initialization_script(init_js);
 
+    if let Some(p_str) = saved_proxy {
+        if let Ok(p_url) = p_str.parse::<tauri::Url>() {
+            builder = builder.proxy_url(p_url);
+        }
+    }
+
+    let win = builder.build().map_err(|e| e.to_string())?;
     let _ = win.set_focus();
 
-    // Poll HttpOnly `arl` cookie directly from WebView2 (identical to Dotify's native Deezer sign-in!)
+    // Poll HttpOnly `arl` cookie from both www.deezer.com and account.deezer.com!
     let app_poll = app.clone();
     tauri::async_runtime::spawn(async move {
         for _ in 0..450 {
@@ -1051,14 +1101,20 @@ async fn deezer_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
             let Some(w) = app_poll.get_webview_window("deezer-auth") else {
                 break;
             };
-            if let Ok(cookies) = w.cookies_for_url(cookie_url.clone()) {
-                if let Some(c) = cookies.iter().find(|c| c.name() == "arl" && c.value().trim().len() >= 60) {
-                    let arl = c.value().trim().to_string();
-                    let _ = app_poll.emit_to("main", "deezer-arl-token", arl);
-                    tokio::time::sleep(Duration::from_millis(120)).await;
-                    let _ = w.close();
-                    break;
+            let mut found_arl: Option<String> = None;
+            for u in [&cookie_url_main, &cookie_url_acc] {
+                if let Ok(cookies) = w.cookies_for_url(u.clone()) {
+                    if let Some(c) = cookies.iter().find(|c| c.name() == "arl" && c.value().trim().len() >= 60) {
+                        found_arl = Some(c.value().trim().to_string());
+                        break;
+                    }
                 }
+            }
+            if let Some(arl) = found_arl {
+                let _ = app_poll.emit_to("main", "deezer-arl-token", arl);
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let _ = w.close();
+                break;
             }
         }
     });
@@ -1458,11 +1514,15 @@ fn main() {
     let http_client = system::build_http_client(saved_proxy.as_deref())
         .or_else(|_| system::build_http_client(None))
         .expect("Failed to build reqwest client");
+    let http_nopool_client = system::build_http_nopool_client(saved_proxy.as_deref())
+        .or_else(|_| system::build_http_nopool_client(None))
+        .expect("Failed to build reqwest nopool client");
     let http = Arc::new(RwLock::new(http_client));
+    let http_nopool = Arc::new(RwLock::new(http_nopool_client));
 
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let proxy = rt
-        .block_on(AudioProxy::start(http.clone()))
+        .block_on(AudioProxy::start(http.clone(), http_nopool.clone()))
         .expect("Failed to start local audio proxy");
     // Keep runtime alive in background thread so TcpListener keeps serving
     std::thread::spawn(move || {
@@ -1488,6 +1548,7 @@ fn main() {
             overlay_follow: Mutex::new(false),
             last_overlay_cfg: Mutex::new(None),
             http,
+            http_nopool,
             db,
             proxy,
             discord: DiscordState::new(),
@@ -1611,6 +1672,7 @@ fn main() {
             set_tray_behavior,
             get_proxy_port,
             register_stream_url,
+            register_hls_url,
             get_file_url,
             get_asset_url,
             db_snapshot,

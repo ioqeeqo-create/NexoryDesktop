@@ -1236,7 +1236,7 @@ window.NexoryLibraryUI = (() => {
           <div class="track-row-cover">${coverHtml(t.cover)}</div>
           <div class="track-row-info">
             <div class="track-row-title">${esc(t.title)}</div>
-            <div class="track-row-artist">${esc(t.artist)}${t.album ? ` · ${esc(t.album)}` : ''}</div>
+            <div class="track-row-artist"><span class="artist-link-click" data-click-artist="${esc(t.artist)}" data-click-artist-id="${esc(t.artistId || '')}" data-click-artist-src="${esc(t.source || '')}">${esc(t.artist)}</span>${t.album ? ` · ${esc(t.album)}` : ''}</div>
           </div>
           <span class="track-src-badge">${esc(sourceBadgeLabel(t))}</span>
           <div class="recent-dur" style="min-width:34px;text-align:right">
@@ -1335,7 +1335,9 @@ window.NexoryLibraryUI = (() => {
     }
     if (action === 'open-artist') {
       const name = String(track.artist || '').split(',')[0].trim();
-      if (name && typeof deps.onOpenArtist === 'function') deps.onOpenArtist(name, track);
+      if (name && typeof deps.onOpenArtist === 'function') {
+        deps.onOpenArtist({ id: track.artistId || '', name, source: track.source || '' }, [track]);
+      }
       return true;
     }
     if (action === 'open-album') {

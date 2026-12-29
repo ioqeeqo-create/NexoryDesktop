@@ -204,7 +204,7 @@ const AudioFX = (() => {
   function isHlsUrl(url) {
     if (!url) return false;
     const s = String(url);
-    return s.startsWith('hls::') || /\.m3u8(\?|$)/i.test(s) || /media-streaming\.soundcloud\.cloud/i.test(s);
+    return s.startsWith('hls::') || /\/hls\?/i.test(s) || /\.m3u8(\?|$)/i.test(s) || /media-streaming\.soundcloud\.cloud/i.test(s);
   }
 
   function setAudioSource(el, rawUrl) {
@@ -216,12 +216,15 @@ const AudioFX = (() => {
       return new Promise((resolve) => {
         let settled = false;
         const done = () => { if (!settled) { settled = true; clearTimeout(t); resolve(); } };
-        const t = setTimeout(done, 3000);
+        const t = setTimeout(done, 8000);
         const hls = new window.Hls({
           enableWorker: true,
           lowLatencyMode: false,
           maxBufferLength: 30,
           maxMaxBufferLength: 60,
+          manifestLoadingTimeOut: 20000,
+          fragLoadingTimeOut: 25000,
+          fragLoadingMaxRetry: 3,
         });
         el._hls = hls;
         el._hlsUrl = rawUrl;
