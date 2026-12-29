@@ -1280,6 +1280,7 @@ window.NexoryLibraryUI = (() => {
       <div class="ctx-sep"></div>
       <button class="ctx-item" data-cact="open-artist">К исполнителю</button>
       ${hasAlbum ? `<button class="ctx-item" data-cact="open-album">К альбому</button>` : ''}
+      ${track.source !== 'local' ? `<button class="ctx-item" data-cact="find-uncensored">Найти без цензуры (SC / VK / DZ)</button>` : ''}
       ${track.source !== 'local' ? `<button class="ctx-item" data-cact="${cached ? 'uncache' : 'cache'}">${cached ? 'Убрать из кеша' : 'Сохранить офлайн'}</button>` : ''}
       <div class="ctx-sep"></div>
       <button class="ctx-item" data-cact="copy-link">Скопировать ссылку</button>
@@ -1346,6 +1347,10 @@ window.NexoryLibraryUI = (() => {
         const tracks = allKnownTracks(getStoreConfig()).filter((t) => (t.album || '').trim() === title);
         deps.onOpenAlbum(title, tracks, track);
       }
+      return true;
+    }
+    if (action === 'find-uncensored') {
+      if (typeof deps.onFindUncensored === 'function') deps.onFindUncensored(track);
       return true;
     }
     if (action === 'cache') {

@@ -75,6 +75,9 @@ const NexoryStore = (() => {
     audioQuality: 'max', // low | medium | high | max
     gapless: true,
     ducking: false,
+    uncensoredFallback: false,
+    uncensoredReplaceExplicit: true,
+    uncensoredOverrides: {},
     queueSimilar: false,
     queueFollowing: true,
     autoCacheListened: false,
@@ -479,6 +482,20 @@ const NexoryApi = (() => {
     return raw.replace(/^http:\/\//i, 'https://');
   }
 
+  function ymTrackFlags(t) {
+    const disc = Array.isArray(t?.disclaimers) ? t.disclaimers : [];
+    const explicit = Boolean(
+      t?.contentWarning === 'explicit'
+      || disc.some((d) => String(d).toLowerCase() === 'explicit')
+    );
+    const censored = Boolean(
+      disc.some((d) => /^exclamationIcon:|^descriptionText:|censor|clean|modal|excl/i.test(String(d)))
+      || /\b(clean|censored|edited|radio\s*edit)\b/i.test(String(t?.version || ''))
+    );
+    const unavailable = t?.available === false;
+    return { explicit, censored, unavailable };
+  }
+
   function md5Hex(str) {
     const cmn = (q, a, b, x, s, t) => {
       a = (((a + q) | 0) + ((x + t) | 0)) | 0;
@@ -579,6 +596,7 @@ const NexoryApi = (() => {
       return tracks.map((t) => {
         const it = map[t.id];
         if (!it) return t;
+        const fl = ymTrackFlags(it);
         return {
           ...t,
           title: (!t.title || t.title === 'Трек') ? (it.title || t.title) : t.title,
@@ -586,6 +604,9 @@ const NexoryApi = (() => {
           album: t.album || it.albums?.[0]?.title || '',
           cover: t.cover || ymCover(it),
           durationMs: t.durationMs || it.durationMs || 0,
+          explicit: Boolean(t.explicit || fl.explicit),
+          censored: Boolean(t.censored || fl.censored),
+          unavailable: t.unavailable ?? fl.unavailable,
         };
       });
     },
@@ -605,6 +626,7 @@ const NexoryApi = (() => {
         albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
         cover: ymCover(t),
         durationMs: t.durationMs || 0,
+        ...ymTrackFlags(t),
       }));
       const albums = (res.albums?.results || []).slice(0, 12).map((a) => ({
         id: String(a.id),
@@ -657,6 +679,7 @@ const NexoryApi = (() => {
               album: t.albums?.[0]?.title || '',
               cover: ymCover(t),
               durationMs: t.durationMs || 0,
+              ...ymTrackFlags(t),
             };
           });
           tracks = await yandex.enrichCovers(oauth, tracks);
@@ -686,6 +709,7 @@ const NexoryApi = (() => {
           album: res.title || '',
           cover: ymCover(t) || ymCover(res),
           durationMs: t.durationMs || 0,
+          ...ymTrackFlags(t),
         })),
       };
     },
@@ -703,6 +727,7 @@ const NexoryApi = (() => {
         albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
         cover: ymCover(t),
         durationMs: t.durationMs || 0,
+        ...ymTrackFlags(t),
       }));
     },
 
@@ -726,6 +751,7 @@ const NexoryApi = (() => {
         albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
         cover: ymCover(t, '300x300'),
         durationMs: t.durationMs || 0,
+        ...ymTrackFlags(t),
       });
       const mapAlbum = (al) => ({
         id: String(al.id),
@@ -888,6 +914,7 @@ const NexoryApi = (() => {
         album: t.albums?.[0]?.title || '',
         cover: ymCover(t),
         durationMs: t.durationMs || 0,
+        ...ymTrackFlags(t),
       }));
 
       const createSession = async () => {
@@ -1026,6 +1053,7 @@ const NexoryApi = (() => {
               album: t.albums?.[0]?.title || '',
               cover: ymCover(t),
               durationMs: t.durationMs || 0,
+              ...ymTrackFlags(t),
               chartRank: Number(row?.chart?.position || row?.position || (tracks.length + 1)),
             });
             if (tracks.length >= 25) break;
@@ -1070,6 +1098,7 @@ const NexoryApi = (() => {
           album: t.albums?.[0]?.title || '',
           cover: ymCover(t),
           durationMs: t.durationMs || 0,
+          ...ymTrackFlags(t),
         }));
         if (tracks.length) return yandex.enrichCovers(oauth, tracks);
       } catch {}
@@ -1611,6 +1640,43 @@ const NexoryApi = (() => {
       return { tracks: d.tracks || [], albums: d.albums || [], artists: d.artists || [], playlists: d.playlists || [] };
     }
     try {
+      if (source === 'all') {
+        const jobs = [];
+        if (c.yandexToken) jobs.push({ src: 'yandex', p: yandex.search(q) });
+        jobs.push({ src: 'soundcloud', p: soundcloud.search(q) });
+        jobs.push({ src: 'deezer', p: deezer.search(q) });
+        if (c.vkToken) jobs.push({ src: 'vk', p: vk.search(q).then((r) => ({ ...r, playlists: [] })) });
+        jobs.push({ src: 'local', p: search(q, 'local') });
+
+        const settled = await Promise.allSettled(jobs.map((j) => j.p));
+        const buckets = settled.map((s) => (s.status === 'fulfilled' && s.value ? s.value : { tracks: [], albums: [], artists: [], playlists: [] }));
+
+        const normKey = (a, b) => `${String(a || '').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}|${String(b || '').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}`;
+        const interleaveUnique = (field, keyFn, limit) => {
+          const seen = new Set();
+          const out = [];
+          const maxLen = Math.max(0, ...buckets.map((b) => (b[field] || []).length));
+          for (let i = 0; i < maxLen && out.length < limit; i++) {
+            for (const b of buckets) {
+              const it = (b[field] || [])[i];
+              if (!it) continue;
+              const k = keyFn(it);
+              if (k && seen.has(k)) continue;
+              if (k) seen.add(k);
+              out.push(it);
+              if (out.length >= limit) break;
+            }
+          }
+          return out;
+        };
+
+        return {
+          tracks: interleaveUnique('tracks', (t) => normKey(t.artist?.split(',')[0], t.title), 45),
+          artists: interleaveUnique('artists', (a) => normKey('', a.name), 16),
+          albums: interleaveUnique('albums', (a) => normKey(a.artist, a.title), 16),
+          playlists: interleaveUnique('playlists', (p) => normKey(p.source, p.title), 12),
+        };
+      }
       if (source === 'yandex') return await yandex.search(q);
       if (source === 'vk') return { ...(await vk.search(q)), playlists: [] };
       if (source === 'soundcloud') return await soundcloud.search(q);
@@ -1830,6 +1896,225 @@ const NexoryApi = (() => {
     };
   }
 
+  // ===== LYRICS SEARCH (find songs by a remembered lyric line in RU / EN) =====
+  async function searchByLyrics(rawQ) {
+    const q = String(rawQ || '').trim();
+    if (!q) return { tracks: [], albums: [], artists: [], playlists: [] };
+    const cfg = NexoryStore.get();
+    const oauth = cleanYm(cfg.yandexToken);
+    const ql = q.toLowerCase();
+
+    const [ymRes, lrcRes, itunesRes] = await Promise.allSettled([
+      req({
+        url: `${YM}/search?${new URLSearchParams({ text: q, type: 'track', page: '0' })}`,
+        headers: ymHeaders(oauth),
+        timeoutMs: 10000,
+      }),
+      req({
+        url: `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
+        headers: { 'User-Agent': WEB_UA },
+        timeoutMs: 8000,
+      }),
+      req({
+        url: `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&limit=10`,
+        headers: { 'User-Agent': WEB_UA },
+        timeoutMs: 8000,
+      }),
+    ]);
+
+    const extractSnippet = (text) => {
+      if (!text) return '';
+      const lines = String(text).replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const words = ql.split(/\s+/).filter((w) => w.length >= 3);
+      const hit = lines.find((l) => l.toLowerCase().includes(ql))
+        || lines.find((l) => words.length && words.filter((w) => l.toLowerCase().includes(w)).length >= Math.min(2, words.length));
+      return hit ? `«${hit.slice(0, 76)}»` : '';
+    };
+
+    const lrcSnippets = new Map();
+    const lrcRows = lrcRes.status === 'fulfilled' && Array.isArray(lrcRes.value?.json) ? lrcRes.value.json : [];
+    for (const r of lrcRows) {
+      const k = `${String(r.artistName || '').toLowerCase()}|${String(r.trackName || '').toLowerCase()}`;
+      const snip = extractSnippet(r.plainLyrics || r.syncedLyrics);
+      if (snip && !lrcSnippets.has(k)) lrcSnippets.set(k, snip);
+    }
+
+    const tracks = [];
+    const seen = new Set();
+    const pushUnique = (t) => {
+      if (!t?.title) return;
+      const k = `${String(t.artist || '').split(',')[0].toLowerCase().trim()}|${String(t.title || '').toLowerCase().trim()}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      if (!t.lyricSnippet) {
+        const sn = lrcSnippets.get(k);
+        if (sn) t.lyricSnippet = sn;
+      }
+      tracks.push(t);
+    };
+
+    const ymList = ymRes.status === 'fulfilled' ? (ymRes.value?.json?.result?.tracks?.results || []) : [];
+    for (const t of ymList.slice(0, 18)) {
+      const mapped = {
+        id: String(t.id),
+        source: 'yandex',
+        title: t.title || 'Без названия',
+        artist: (t.artists || []).map((a) => a.name).join(', ') || '—',
+        artistId: t.artists?.[0]?.id != null ? String(t.artists[0].id) : '',
+        album: t.albums?.[0]?.title || '',
+        albumId: t.albums?.[0]?.id != null ? String(t.albums[0].id) : '',
+        cover: ymCover(t),
+        durationMs: t.durationMs || 0,
+        lyricSnippet: `Совпадение по тексту: «${q.slice(0, 56)}»`,
+        ...ymTrackFlags(t),
+      };
+      if (!oauth) mapped.unavailable = true;
+      pushUnique(mapped);
+    }
+
+    const extraSeeds = [];
+    for (const r of lrcRows.slice(0, 6)) {
+      extraSeeds.push({ artist: r.artistName || '', title: r.trackName || '', snip: extractSnippet(r.plainLyrics || r.syncedLyrics) });
+    }
+    const itRows = itunesRes.status === 'fulfilled' ? (itunesRes.value?.json?.results || []) : [];
+    for (const it of itRows.slice(0, 6)) {
+      extraSeeds.push({ artist: it.artistName || '', title: it.trackName || '', snip: `Совпадение по тексту: «${q.slice(0, 56)}»` });
+    }
+
+    if (tracks.length < 12 && extraSeeds.length) {
+      const lookups = await Promise.allSettled(
+        extraSeeds.slice(0, 6).map(async (s) => {
+          const sq = `${s.artist} ${s.title}`.trim();
+          const sr = await (oauth ? yandex.search(sq) : soundcloud.search(sq)).catch(() => null);
+          const best = sr?.tracks?.[0];
+          if (best) return { ...best, lyricSnippet: s.snip || `Совпадение по тексту: «${q.slice(0, 56)}»` };
+          const dz = await deezer.search(sq).catch(() => null);
+          const db = dz?.tracks?.[0];
+          return db ? { ...db, lyricSnippet: s.snip || `Совпадение по тексту: «${q.slice(0, 56)}»` } : null;
+        })
+      );
+      for (const r of lookups) {
+        if (r.status === 'fulfilled' && r.value) pushUnique(r.value);
+      }
+    }
+
+    return { tracks, albums: [], artists: [], playlists: [] };
+  }
+
+  // ===== UNCENSORED / BANNED TRACK CROSS-PLATFORM RESOLVER =====
+  const _uncensoredCache = new Map();
+
+  function cleanTrackSearchText(raw) {
+    return String(raw || '')
+      .replace(/[\(\[]\s*(?:clean|censored|edited|radio\s*edit|explicit|prod\.?[^)\]]*|feat\.?[^)\]]*|ft\.?[^)\]]*)\s*[\)\]]/gi, ' ')
+      .replace(/\s+(?:feat\.?|ft\.?|x)\s+.*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function findUncensoredAlternative(track, { force = false } = {}) {
+    if (!track || !track.title) return null;
+    const tKey = `${track.source || 'yandex'}:${track.id || track.title}`;
+    const cfg = NexoryStore.get();
+
+    if (!force && cfg.uncensoredOverrides?.[tKey]) {
+      return cfg.uncensoredOverrides[tKey];
+    }
+    if (!force && _uncensoredCache.has(tKey)) {
+      return _uncensoredCache.get(tKey);
+    }
+
+    const origTitle = String(track.title || '');
+    const mainArtist = String(track.artist || '').split(/,|&|feat\.|ft\./i)[0].trim();
+    const cleanTitle = cleanTrackSearchText(origTitle);
+    const query = `${mainArtist && mainArtist !== '—' ? mainArtist : ''} ${cleanTitle}`.trim();
+    if (!query) return null;
+
+    const origLow = origTitle.toLowerCase();
+    const badWords = ['clean', 'censored', 'instrumental', 'karaoke', 'cover', 'sped up', 'speed up', 'slowed', 'nightcore', 'remix', '8d', 'bass boost', 'type beat', 'live', 'acoustic', 'snippet', 'teaser', 'reverb'];
+    const activeBad = badWords.filter((w) => !origLow.includes(w));
+    const normStr = (s) => String(s || '').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, ' ').trim();
+    const wantTitle = normStr(cleanTitle);
+    const wantArtist = normStr(mainArtist);
+    const wantDur = Number(track.durationMs || 0);
+
+    const scoreCandidate = (cand) => {
+      if (!cand || !cand.title) return -999;
+      if (cand.source === track.source && String(cand.id) === String(track.id)) return -999;
+      const ct = normStr(cand.title);
+      const ca = normStr(cand.artist);
+      const fullLow = `${cand.title} ${cand.artist}`.toLowerCase();
+      let score = 0;
+
+      if (ct === wantTitle) score += 60;
+      else if (ct.includes(wantTitle) || wantTitle.includes(ct)) score += 40;
+      else {
+        const wTokens = wantTitle.split(' ').filter((w) => w.length >= 2);
+        const hits = wTokens.filter((w) => ct.includes(w)).length;
+        score += wTokens.length ? (hits / wTokens.length) * 35 : 0;
+      }
+
+      if (wantArtist) {
+        if (ca.includes(wantArtist) || fullLow.includes(wantArtist)) score += 32;
+        else {
+          const aToks = wantArtist.split(' ').filter((w) => w.length >= 2);
+          const ahits = aToks.filter((w) => fullLow.includes(w)).length;
+          score += aToks.length ? (ahits / aToks.length) * 20 : 0;
+        }
+      }
+
+      const cdur = Number(cand.durationMs || 0);
+      if (wantDur > 20000 && cdur > 0) {
+        const diff = Math.abs(cdur - wantDur) / 1000;
+        if (diff <= 6) score += 28;
+        else if (diff <= 15) score += 16;
+        else if (diff <= 35) score += 4;
+        else if (diff > 60) score -= 35;
+      }
+      if (cdur > 0 && cdur < 45000 && wantDur > 60000) score -= 50;
+
+      for (const bw of activeBad) {
+        if (fullLow.includes(bw)) score -= 38;
+      }
+
+      if (cand.source === 'soundcloud') score += 14;
+      else if (cand.source === 'vk') score += 16;
+      else if (cand.source === 'deezer') score -= 12;
+
+      return score;
+    };
+
+    const jobs = [];
+    if (track.source !== 'soundcloud') jobs.push(soundcloud.search(query).then((r) => r?.tracks || []));
+    if (track.source !== 'vk' && cfg.vkToken) jobs.push(vk.search(query).then((r) => r?.tracks || []));
+    if (track.source !== 'deezer') jobs.push(deezer.search(query).then((r) => r?.tracks || []));
+    if (track.source !== 'yandex' && cfg.yandexToken) jobs.push(yandex.search(query).then((r) => r?.tracks || []));
+
+    const settled = await Promise.allSettled(jobs);
+    const candidates = [];
+    for (const s of settled) {
+      if (s.status === 'fulfilled' && Array.isArray(s.value)) {
+        candidates.push(...s.value.slice(0, 12));
+      }
+    }
+
+    let best = null;
+    let bestScore = 36;
+    for (const cand of candidates) {
+      const sc = scoreCandidate(cand);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = cand;
+      }
+    }
+
+    if (best) {
+      _uncensoredCache.set(tKey, best);
+      if (_uncensoredCache.size > 200) _uncensoredCache.clear();
+    }
+    return best;
+  }
+
   // Returns CORS-safe 127.0.0.1 URL for <audio crossorigin="anonymous"> + WebAudio FX!
   async function resolvePlayableUrl(track) {
     if (!track) throw new Error('Трек не выбран');
@@ -1837,14 +2122,68 @@ const NexoryApi = (() => {
     if (track.source === 'local' && track.localPath) {
       return window.NexoryDesktop.getFileUrl(track.localPath);
     }
-    // 2. Cached offline file -> instant 127.0.0.1 playback!
+    const cfg = NexoryStore.get();
     const tKey = `${track.source || 'yandex'}:${track.id}`;
-    const cached = (NexoryStore.get().cachedTracks || []).find((x) => x.trackKey === tKey);
+
+    // 2. User's saved per-track uncensored override
+    if (!track._skipFallback && cfg.uncensoredOverrides?.[tKey]) {
+      const ov = cfg.uncensoredOverrides[tKey];
+      try {
+        const res = await resolvePlayableUrl({ ...ov, _skipFallback: true });
+        track._uncensoredSource = ov.source;
+        track._uncensoredAlt = ov;
+        window.dispatchEvent(new CustomEvent('nexory-uncensored-switch', { detail: { track, alt: ov, reason: 'override' } }));
+        return res;
+      } catch {}
+    }
+
+    // 3. Cached offline file -> instant 127.0.0.1 playback!
+    const cached = (cfg.cachedTracks || []).find((x) => x.trackKey === tKey);
     if (cached?.filePath) {
       return window.NexoryDesktop.getFileUrl(cached.filePath);
     }
-    // 3. Remote stream -> HLS goes through our 12KB-chunked Rust HLS proxy (fixes CloudFront/SoundCloud 16KB DPI stall!), progressive through Rust AudioProxy!
-    const { url, headers, isHls } = await resolveDirectUrl(track);
+
+    // 4. Uncensored Mode (pre-emptive check for banned / censored / Explicit Yandex tracks)
+    const uncensoredOn = Boolean(cfg.uncensoredFallback);
+    const shouldPreempt = !track._skipFallback && uncensoredOn && (
+      Boolean(track.unavailable)
+      || Boolean(track.censored)
+      || (track.source === 'yandex' && cfg.uncensoredReplaceExplicit !== false && Boolean(track.explicit))
+    );
+    if (shouldPreempt) {
+      const alt = await findUncensoredAlternative(track).catch(() => null);
+      if (alt) {
+        try {
+          const res = await resolvePlayableUrl({ ...alt, _skipFallback: true });
+          track._uncensoredSource = alt.source;
+          track._uncensoredAlt = alt;
+          window.dispatchEvent(new CustomEvent('nexory-uncensored-switch', { detail: { track, alt, reason: track.unavailable ? 'banned' : 'censored' } }));
+          return res;
+        } catch {}
+      }
+    }
+
+    // 5. Remote stream -> HLS goes through our 12KB-chunked Rust HLS proxy, progressive through Rust AudioProxy!
+    let direct;
+    try {
+      direct = await resolveDirectUrl(track);
+      delete track._uncensoredSource;
+      delete track._uncensoredAlt;
+    } catch (err) {
+      if (!track._skipFallback && (uncensoredOn || track.unavailable)) {
+        const alt = await findUncensoredAlternative(track).catch(() => null);
+        if (alt) {
+          const res = await resolvePlayableUrl({ ...alt, _skipFallback: true });
+          track._uncensoredSource = alt.source;
+          track._uncensoredAlt = alt;
+          window.dispatchEvent(new CustomEvent('nexory-uncensored-switch', { detail: { track, alt, reason: 'unavailable' } }));
+          return res;
+        }
+      }
+      throw err;
+    }
+
+    const { url, headers, isHls } = direct;
     if (isHls) {
       if (window.NexoryDesktop.isNative() && typeof window.NexoryDesktop.registerHlsUrl === 'function') {
         const streamId = `hls_${tKey}_${Date.now()}`;
@@ -1864,12 +2203,12 @@ const NexoryApi = (() => {
     const rawStr = String(rawInput || '').trim();
     const urlMatch = rawStr.match(/https?:\/\/[^\s<>"']+/i);
     let cleanUrl = urlMatch ? urlMatch[0].replace(/[),.;]+$/, '') : rawStr;
-    if (!/^https?:\/\//i.test(cleanUrl) && /(?:music\.yandex\.|vk\.com\/|music\.vk\.com\/|deezer\.com\/|soundcloud\.com\/|ya\.cc\/)/i.test(cleanUrl)) {
+    if (!/^https?:\/\//i.test(cleanUrl) && /(?:music\.yandex\.|vk\.com\/|music\.vk\.com\/|deezer\.com\/|soundcloud\.com\/|ya\.cc\/|open\.spotify\.com\/|spotify\.link\/|youtube\.com\/|music\.youtube\.com\/|youtu\.be\/)/i.test(cleanUrl)) {
       cleanUrl = `https://${cleanUrl}`;
     }
 
-    // Resolve short links (ya.cc, clck.ru, on.soundcloud.com, dzr.page.link)
-    if (/^https?:\/\/(?:ya\.cc|clck\.ru|on\.soundcloud\.com|dzr\.page\.link)\//i.test(cleanUrl)) {
+    // Resolve short links (ya.cc, clck.ru, on.soundcloud.com, dzr.page.link, spotify.link)
+    if (/^https?:\/\/(?:ya\.cc|clck\.ru|on\.soundcloud\.com|dzr\.page\.link|spotify\.link)\//i.test(cleanUrl)) {
       const red = await req({ url: cleanUrl, headers: { 'User-Agent': WEB_UA }, timeoutMs: 12000 }).catch(() => null);
       if (red?.url && /^https?:\/\//i.test(red.url)) cleanUrl = red.url;
     }
@@ -1919,6 +2258,7 @@ const NexoryApi = (() => {
                 album: t.albums?.[0]?.title || '',
                 cover: ymCover(t),
                 durationMs: t.durationMs || 0,
+                ...ymTrackFlags(t),
               };
             }).filter((x) => x.id);
             // Hydrate missing metadata / covers (handles Yandex Desktop playlists >150 tracks with stub rows!)
@@ -1934,6 +2274,119 @@ const NexoryApi = (() => {
         }
       }
       throw new Error('Плейлист Яндекса не найден или скрыт настройками приватности (открой доступ по ссылке в Яндекс Музыке)');
+    }
+
+    // Helper: match imported [artist, title] entries to playable tracks (Yandex -> SoundCloud -> Deezer)
+    const matchImportedEntries = async (entries) => {
+      const matched = [];
+      const hasYm = Boolean(cleanYm(c.yandexToken));
+      const matchOne = async (entry) => {
+        const q = `${entry.artist || ''} ${entry.title || ''}`.trim();
+        if (!q) return null;
+        if (hasYm) {
+          const ym = await yandex.search(q).catch(() => null);
+          if (ym?.tracks?.[0]) return ym.tracks[0];
+        }
+        const sc = await soundcloud.search(q).catch(() => null);
+        if (sc?.tracks?.[0]) return sc.tracks[0];
+        const dz = await deezer.search(q).catch(() => null);
+        if (dz?.tracks?.[0]) return dz.tracks[0];
+        return null;
+      };
+      const slice = entries.slice(0, 80);
+      for (let i = 0; i < slice.length; i += 4) {
+        const batch = slice.slice(i, i + 4);
+        const res = await Promise.allSettled(batch.map(matchOne));
+        for (const r of res) {
+          if (r.status === 'fulfilled' && r.value) matched.push(r.value);
+        }
+      }
+      return matched;
+    };
+
+    // YouTube & YouTube Music playlist link (native InnerTube WEB_REMIX — no API key needed!)
+    const ytListM = cleanUrl.match(/(?:music\.youtube\.com|youtube\.com|youtu\.be)\/.*[?&]list=([a-zA-Z0-9_-]+)/i);
+    if (ytListM) {
+      const listId = ytListM[1];
+      const browseId = listId.startsWith('VL') ? listId : `VL${listId}`;
+      const r = await req({
+        url: 'https://music.youtube.com/youtubei/v1/browse',
+        method: 'POST',
+        headers: { 'User-Agent': WEB_UA, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB_REMIX', clientVersion: '1.20241120.01.00', hl: 'en', gl: 'US' } },
+          browseId,
+        }),
+        timeoutMs: 18000,
+      });
+      const yd = r?.json;
+      if (!yd) throw new Error('Не удалось загрузить плейлист YouTube Music');
+      let plTitle = 'Плейлист YouTube Music';
+      const rawItems = [];
+      const walkYt = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        if (obj.musicResponsiveHeaderRenderer?.title?.runs) {
+          plTitle = obj.musicResponsiveHeaderRenderer.title.runs.map((x) => x.text).join('') || plTitle;
+        } else if (obj.musicDetailHeaderRenderer?.title?.runs) {
+          plTitle = obj.musicDetailHeaderRenderer.title.runs.map((x) => x.text).join('') || plTitle;
+        }
+        if (obj.musicResponsiveListItemRenderer) {
+          const cols = obj.musicResponsiveListItemRenderer.flexColumns || [];
+          const txts = cols.map((col) => (col?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []).map((x) => x.text).join('').trim());
+          const title = txts[0] || '';
+          const artist = (txts[1] || '').split('•')[0].trim();
+          if (title) rawItems.push({ title, artist });
+        }
+        if (Array.isArray(obj)) obj.forEach(walkYt);
+        else Object.values(obj).forEach(walkYt);
+      };
+      walkYt(yd);
+      if (!rawItems.length) throw new Error('В плейлисте YouTube Music не найдено треков (возможно, он приватный)');
+      const tracks = await matchImportedEntries(rawItems);
+      if (!tracks.length) throw new Error('Не удалось сопоставить треки из YouTube Music');
+      return {
+        id: `pl_${Date.now()}`,
+        name: plTitle,
+        cover: tracks.find((t) => t.cover)?.cover || null,
+        tracks,
+      };
+    }
+
+    // Spotify playlist / album link (open.spotify.com/embed __NEXT_DATA__)
+    const spM = cleanUrl.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
+    if (spM) {
+      const kind = spM[1].toLowerCase();
+      const spId = spM[2];
+      const emb = await req({
+        url: `https://open.spotify.com/embed/${kind}/${spId}`,
+        headers: { 'User-Agent': WEB_UA, 'Accept-Language': 'en-US,en;q=0.9' },
+        timeoutMs: 14000,
+      }).catch(() => null);
+      const html = String(emb?.text || '');
+      const mNd = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i);
+      let ent = null;
+      if (mNd) {
+        try {
+          const nd = JSON.parse(mNd[1]);
+          ent = nd?.props?.pageProps?.state?.data?.entity || null;
+        } catch {}
+      }
+      const list = ent?.trackList || [];
+      if (!list.length) {
+        throw new Error('Spotify ограничил прямой доступ с РФ IP — включи прокси в Настройках → Прокси или вставь список треков во вкладке «Текстом»');
+      }
+      const entries = list.map((it) => ({
+        title: it.title || '',
+        artist: it.subtitle || '',
+      })).filter((x) => x.title);
+      const tracks = await matchImportedEntries(entries);
+      if (!tracks.length) throw new Error('Не удалось сопоставить треки из Spotify');
+      return {
+        id: `pl_${Date.now()}`,
+        name: ent?.name || 'Плейлист Spotify',
+        cover: ent?.coverArt?.sources?.[0]?.url || tracks.find((t) => t.cover)?.cover || null,
+        tracks,
+      };
     }
 
     // Deezer playlist or album link
@@ -2148,6 +2601,8 @@ const NexoryApi = (() => {
     soundcloud,
     deezer,
     search,
+    searchByLyrics,
+    findUncensoredAlternative,
     getArtistInfo,
     resolveDirectUrl,
     resolvePlayableUrl,

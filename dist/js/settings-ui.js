@@ -1078,6 +1078,11 @@
     syncSw('sw-ducking', Boolean(fx.ducking ?? cfg.ducking));
     syncSw('sw-queue-similar', cfg.queueSimilar !== false);
     syncSw('sw-queue-following', cfg.queueFollowing !== false);
+    syncSw('sw-uncensored', Boolean(cfg.uncensoredFallback));
+    syncSw('sw-uncensored-explicit', cfg.uncensoredReplaceExplicit !== false);
+    document.querySelectorAll('[data-dep-of="uncensoredFallback"]').forEach((el) => {
+      el.classList.toggle('dep-disabled', !cfg.uncensoredFallback);
+    });
 
     // Storage
     syncSw('sw-autocache-listened', Boolean(cfg.autoCacheListened));
@@ -1456,6 +1461,21 @@
       }
       if (e.target.closest('#sw-queue-following')) {
         const updated = patchCfg({ queueFollowing: !(cfg.queueFollowing !== false) });
+        syncControls(updated, getFx());
+        return;
+      }
+      if (e.target.closest('#sw-uncensored')) {
+        const nextVal = !cfg.uncensoredFallback;
+        const updated = patchCfg({ uncensoredFallback: nextVal });
+        syncControls(updated, getFx());
+        if (typeof deps.onToast === 'function') {
+          deps.onToast(nextVal ? 'Режим «Без цензуры» включён' : 'Режим «Без цензуры» выключен');
+        }
+        return;
+      }
+      if (e.target.closest('#sw-uncensored-explicit')) {
+        const nextVal = !(cfg.uncensoredReplaceExplicit !== false);
+        const updated = patchCfg({ uncensoredReplaceExplicit: nextVal });
         syncControls(updated, getFx());
         return;
       }

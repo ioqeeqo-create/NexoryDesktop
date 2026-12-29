@@ -63,8 +63,8 @@
 
   const st = {
     view: 'home',
-    searchSource: 'yandex',
-    searchType: 'all', // all | tracks | albums | artists | playlists
+    searchSource: 'all',
+    searchType: 'all', // all | tracks | albums | artists | playlists | lyrics
     searchData: { tracks: [], albums: [], artists: [], playlists: [] },
     libTab: 'all',
     libSort: 'newest',
@@ -1093,7 +1093,9 @@
     if (st.view === 'search') $('win-search-empty').classList.add('hidden');
 
     try {
-      const res = await NexoryApi.search(q, st.searchSource);
+      const res = st.searchType === 'lyrics'
+        ? await NexoryApi.searchByLyrics(q)
+        : await NexoryApi.search(q, st.searchSource);
       st.searchData = {
         tracks: res.tracks || [],
         albums: res.albums || [],
@@ -1133,10 +1135,11 @@
     container.classList.remove('hidden');
     const { tracks = [], albums = [], artists = [], playlists = [] } = st.searchData;
     const tp = st.searchType || 'all';
-    const showArtists = (tp === 'all' || tp === 'artists') && artists.length > 0;
-    const showAlbums = (tp === 'all' || tp === 'albums') && albums.length > 0;
-    const showPlaylists = (tp === 'all' || tp === 'playlists') && playlists.length > 0;
-    const showTracks = (tp === 'all' || tp === 'tracks') && tracks.length > 0;
+    const isLyricsMode = tp === 'lyrics';
+    const showArtists = !isLyricsMode && (tp === 'all' || tp === 'artists') && artists.length > 0;
+    const showAlbums = !isLyricsMode && (tp === 'all' || tp === 'albums') && albums.length > 0;
+    const showPlaylists = !isLyricsMode && (tp === 'all' || tp === 'playlists') && playlists.length > 0;
+    const showTracks = (isLyricsMode || tp === 'all' || tp === 'tracks') && tracks.length > 0;
 
     if (!showArtists && !showAlbums && !showPlaylists && !showTracks) {
       container.innerHTML = `<div style="padding:22px;text-align:center;color:var(--text-tertiary);font-size:13px">Ничего не найдено</div>`;
@@ -1172,7 +1175,7 @@
         </button>`).join('')}</div>`;
     }
     if (showTracks) {
-      html += `<div class="search-group-title">Треки</div><div class="track-list">${tracks.map((t, i) => trackRowHtml(t, 'search', i)).join('')}</div>`;
+      html += `<div class="search-group-title">${isLyricsMode ? 'Найдено по строчке из текста' : 'Треки'}</div><div class="track-list">${tracks.map((t, i) => trackRowHtml(t, 'search', i)).join('')}</div>`;
     }
     container.innerHTML = html;
   }
@@ -1181,12 +1184,16 @@
     const isCur = trackKey(t) === trackKey(currentTrack());
     const playing = !activeAudio().paused;
     const liked = isLiked(t);
+    const eTag = t.explicit ? `<span class="explicit-badge" title="Explicit (E)">E</span>` : '';
+    const cTag = t.censored ? `<span class="censored-badge" title="На площадке есть цензура — включи «Без цензуры» в настройках Аудио">!</span>` : '';
+    const snipHtml = t.lyricSnippet ? `<div class="lyric-snippet-line">${escHtml(t.lyricSnippet)}</div>` : '';
     return `
       <div class="track-row ${isCur ? 'playing' : ''}" data-list-type="${listType}" data-idx="${idx}">
         <div class="track-row-cover">${coverHtml(t.cover)}</div>
         <div class="track-row-info">
-          <div class="track-row-title">${escHtml(t.title)}</div>
+          <div class="track-row-title">${escHtml(t.title)}${eTag}${cTag}</div>
           <div class="track-row-artist"><span class="artist-link-click" data-click-artist="${escHtml(t.artist)}" data-click-artist-id="${escHtml(t.artistId || '')}" data-click-artist-src="${escHtml(t.source || '')}">${escHtml(t.artist)}</span>${t.album ? ` · ${escHtml(t.album)}` : ''}</div>
+          ${snipHtml}
         </div>
         <span class="track-src-badge">${sourceBadgeLabel(t)}</span>
         <div class="recent-dur" style="min-width:34px;text-align:right">
@@ -2950,6 +2957,36 @@
           switchView('library');
         },
         onWaveByTrack: (track) => startWaveByTrack(track),
+        onFindUncensored: async (track) => {
+          if (!track) return;
+          toast('Ищем оригинал без цензуры (SC / VK / Deezer)...');
+          try {
+            const alt = await NexoryApi.findUncensoredAlternative(track, { force: true });
+            if (!alt) {
+              toast('Оригинал на других площадках не найден');
+              return;
+            }
+            const tKey = `${track.source || 'yandex'}:${track.id}`;
+            const curOv = { ...(NexoryStore.get().uncensoredOverrides || {}) };
+            curOv[tKey] = {
+              id: alt.id,
+              source: alt.source,
+              title: alt.title,
+              artist: alt.artist,
+              cover: alt.cover || track.cover || null,
+              durationMs: alt.durationMs || track.durationMs || 0,
+              scTranscoding: alt.scTranscoding || [],
+              url: alt.url || '',
+              previewUrl: alt.previewUrl || '',
+            };
+            NexoryStore.patch({ uncensoredOverrides: curOv });
+            const srcLabel = alt.source === 'soundcloud' ? 'SoundCloud' : (alt.source === 'vk' ? 'VK' : (alt.source === 'deezer' ? 'Deezer' : alt.source));
+            toast(`Без цензуры: сохранена версия из ${srcLabel}`);
+            playQueue([track], 0, false, `Без цензуры · ${srcLabel}`);
+          } catch (err) {
+            toast(err?.message || 'Не удалось найти версию без цензуры');
+          }
+        },
         onToast: toast,
         onOpenContextMenu: (e, track, ctx) => openTrackContextMenu(e, track, ctx),
         onCreatePlaylist: () => openCreatePlaylistModal(),
@@ -3473,13 +3510,18 @@
     const handleTypeSwitch = (e) => {
       const b = e.target.closest('[data-stype]');
       if (!b) return;
+      const prevType = st.searchType;
       st.searchType = b.dataset.stype || 'all';
       syncSearchTypeButtons();
       const target = NexoryStore.get().searchMode === 'window' && st.view === 'search'
         ? $('win-search-results')
         : $('top-search-results');
       const q = (st.view === 'search' ? $('win-search-input') : $('top-search-input')).value.trim();
-      renderSearchResultsInto(target, q);
+      if (q && (st.searchType === 'lyrics' || prevType === 'lyrics')) {
+        runSearch(q);
+      } else {
+        renderSearchResultsInto(target, q);
+      }
     };
     $('top-search-types')?.addEventListener('click', handleTypeSwitch);
     $('win-search-types')?.addEventListener('click', handleTypeSwitch);
@@ -3721,7 +3763,7 @@
     // Playlist Create/Rename modal
     const isPlaylistUrl = (val) => {
       const s = String(val || '').trim();
-      return /https?:\/\//i.test(s) || /(?:music\.yandex\.|ya\.cc\/|clck\.ru\/|vk\.com\/(?:music\/playlist|audio_playlist)|music\.vk\.com\/playlist|deezer\.com\/(?:[a-z]{2}\/)?(?:playlist|album)\/|soundcloud\.com\/)/i.test(s);
+      return /https?:\/\//i.test(s) || /(?:music\.yandex\.|ya\.cc\/|clck\.ru\/|vk\.com\/(?:music\/playlist|audio_playlist)|music\.vk\.com\/playlist|deezer\.com\/(?:[a-z]{2}\/)?(?:playlist|album)\/|soundcloud\.com\/|open\.spotify\.com\/|spotify\.link\/|youtube\.com\/|music\.youtube\.com\/|youtu\.be\/)/i.test(s);
     };
     const runPlaylistImport = async (rawUrl, statusEl, btnEl, modalId) => {
       const url = String(rawUrl || '').trim();
@@ -4013,6 +4055,14 @@
     };
     wireCanvasSeek($('fp-seek-wrap'));
     wireCanvasSeek($('np-seek-wrap'));
+
+    // Notify user subtly when Uncensored Mode seamlessly switches a censored/banned track to SoundCloud / VK / Deezer
+    window.addEventListener('nexory-uncensored-switch', (ev) => {
+      const alt = ev?.detail?.alt;
+      if (!alt) return;
+      const srcName = alt.source === 'soundcloud' ? 'SoundCloud' : (alt.source === 'vk' ? 'VK' : (alt.source === 'deezer' ? 'Deezer' : alt.source));
+      toast(`Без цензуры · играет оригинал из ${srcName}`);
+    });
 
     // Global click delegation for ANY clickable artist name ([data-click-artist]) across Home, Search, Queue, Library
     document.addEventListener('click', (e) => {
