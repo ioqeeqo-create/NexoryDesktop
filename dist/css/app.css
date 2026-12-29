@@ -371,7 +371,7 @@ img { display: block; max-width: 100%; }
   content: '';
   position: absolute;
   top: 8px;
-  right: 100%;
+  right: calc(100% - 0.5px);
   width: 16px;
   height: 16px;
   pointer-events: none;
@@ -380,7 +380,7 @@ img { display: block; max-width: 100%; }
 .win-notch-wrap::after {
   content: '';
   position: absolute;
-  top: 100%;
+  top: calc(100% - 0.5px);
   right: 8px;
   width: 16px;
   height: 16px;
@@ -390,6 +390,7 @@ img { display: block; max-width: 100%; }
 body.has-wallpaper .win-notch-wrap,
 body.fp-open .win-notch-wrap,
 body.settings-open .win-notch-wrap,
+body.mini-mode .win-notch-wrap,
 :root[data-tabs-pos="top"] .win-notch-wrap {
   background: transparent;
 }
@@ -399,6 +400,8 @@ body.fp-open .win-notch-wrap::before,
 body.fp-open .win-notch-wrap::after,
 body.settings-open .win-notch-wrap::before,
 body.settings-open .win-notch-wrap::after,
+body.mini-mode .win-notch-wrap::before,
+body.mini-mode .win-notch-wrap::after,
 :root[data-tabs-pos="top"] .win-notch-wrap::before,
 :root[data-tabs-pos="top"] .win-notch-wrap::after {
   display: none;
@@ -839,9 +842,9 @@ body.has-wallpaper .main-stage {
 }
 #wave-glow-canvas {
   position: absolute;
-  inset: -44px -26px -110px -40px;
-  width: calc(100% + 66px);
-  height: calc(100% + 154px);
+  inset: -16px -14px -4px -4px;
+  width: calc(100% + 18px);
+  height: calc(100% + 20px);
   pointer-events: none;
   z-index: 0;
 }
@@ -2425,6 +2428,7 @@ body.mini-mode .threed-container,
 body.mini-mode .threed-click-catcher,
 body.mini-mode .app-shell,
 body.mini-mode .player-dock,
+body.mini-mode .win-notch-wrap,
 body.mini-mode .win-controls,
 body.mini-mode .win-drag-strip,
 body.mini-mode .settings-overlay,

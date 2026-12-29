@@ -183,12 +183,12 @@ async fn http_request(
 }
 
 #[tauri::command]
-fn win_action(
+async fn win_action(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     action: String,
-) -> bool {
+) -> Result<bool, String> {
     match action.as_str() {
         "minimize" => {
             let _ = window.minimize();
@@ -202,7 +202,7 @@ fn win_action(
             }
         }
         "close" => {
-            let to_tray = *state.minimize_to_tray.lock().unwrap();
+            let to_tray = state.minimize_to_tray.lock().map(|g| *g).unwrap_or(true);
             if to_tray {
                 let _ = window.hide();
                 sync_overlay_follow(&app);
@@ -217,41 +217,64 @@ fn win_action(
             let _ = window.start_dragging();
         }
         "toggle-mini" => {
-            let mut mini = state.is_mini.lock().unwrap();
-            *mini = !*mini;
-            if *mini {
-                if let Ok(sz) = window.outer_size() {
-                    *state.saved_size.lock().unwrap() = Some(sz);
+            let enter_mini = {
+                let mut mini = state.is_mini.lock().unwrap_or_else(|e| e.into_inner());
+                *mini = !*mini;
+                *mini
+            };
+            if enter_mini {
+                let was_max = window.is_maximized().unwrap_or(false);
+                if !was_max {
+                    if let Ok(sz) = window.outer_size() {
+                        if let Ok(mut g) = state.saved_size.lock() {
+                            *g = Some(sz);
+                        }
+                    }
+                    if let Ok(pos) = window.outer_position() {
+                        if let Ok(mut g) = state.saved_pos.lock() {
+                            *g = Some(pos);
+                        }
+                    }
+                } else {
+                    let _ = window.unmaximize();
+                    tokio::time::sleep(Duration::from_millis(65)).await;
                 }
-                if let Ok(pos) = window.outer_position() {
-                    *state.saved_pos.lock().unwrap() = Some(pos);
-                }
-                let _ = window.unmaximize();
+                let (mw, mh) = state
+                    .saved_mini_size
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .unwrap_or((392, 96));
                 let _ = window.set_resizable(true);
                 let _ = window.set_min_size(Some(LogicalSize::new(200.0, 72.0)));
-                let (mw, mh) = state.saved_mini_size.lock().unwrap().unwrap_or((392, 96));
-                let _ = window.set_size(LogicalSize::new(mw as f64, mh as f64));
+                let _ = window.set_size(LogicalSize::new(mw.clamp(200, 640) as f64, mh.clamp(72, 480) as f64));
                 let _ = window.set_always_on_top(true);
             } else {
                 if let (Ok(sz), Ok(sf)) = (window.inner_size(), window.scale_factor()) {
-                    let lw = ((sz.width as f64) / sf).round().max(200.0) as u32;
-                    let lh = ((sz.height as f64) / sf).round().max(72.0) as u32;
-                    *state.saved_mini_size.lock().unwrap() = Some((lw, lh));
+                    if sf > 0.0 {
+                        let lw = ((sz.width as f64) / sf).round().clamp(200.0, 640.0) as u32;
+                        let lh = ((sz.height as f64) / sf).round().clamp(72.0, 480.0) as u32;
+                        if let Ok(mut g) = state.saved_mini_size.lock() {
+                            *g = Some((lw, lh));
+                        }
+                    }
                 }
-                let aot = *state.always_on_top.lock().unwrap();
+                let aot = state.always_on_top.lock().map(|g| *g).unwrap_or(false);
+                let saved_sz = state.saved_size.lock().ok().and_then(|g| *g);
+                let saved_pos = state.saved_pos.lock().ok().and_then(|g| *g);
                 let _ = window.set_always_on_top(aot);
                 let _ = window.set_resizable(true);
-                let _ = window.set_min_size(Some(LogicalSize::new(920.0, 620.0)));
-                if let Some(sz) = *state.saved_size.lock().unwrap() {
+                let _ = window.set_min_size(Some(LogicalSize::new(900.0, 600.0)));
+                if let Some(sz) = saved_sz {
                     let _ = window.set_size(sz);
                 } else {
-                    let _ = window.set_size(LogicalSize::new(1240.0, 820.0));
+                    let _ = window.set_size(LogicalSize::new(1220.0, 800.0));
                 }
-                if let Some(pos) = *state.saved_pos.lock().unwrap() {
+                if let Some(pos) = saved_pos {
                     let _ = window.set_position(pos);
                 }
             }
-            return *mini;
+            return Ok(enter_mini);
         }
         "set-mini-layout:wide" | "set-mini-layout:square" | "set-mini-layout:tall" => {
             let (w, h) = match action.as_str() {
@@ -259,26 +282,32 @@ fn win_action(
                 "set-mini-layout:tall" => (260u32, 380u32),
                 _ => (392u32, 96u32),
             };
-            *state.saved_mini_size.lock().unwrap() = Some((w, h));
-            if *state.is_mini.lock().unwrap() {
+            if let Ok(mut g) = state.saved_mini_size.lock() {
+                *g = Some((w, h));
+            }
+            let is_mini_now = state.is_mini.lock().map(|g| *g).unwrap_or(false);
+            if is_mini_now {
                 let _ = window.set_size(LogicalSize::new(w as f64, h as f64));
             }
         }
         "set-always-on-top:true" | "set-always-on-top:false" => {
             let enabled = action.ends_with(":true");
-            *state.always_on_top.lock().unwrap() = enabled;
-            if !*state.is_mini.lock().unwrap() {
+            if let Ok(mut g) = state.always_on_top.lock() {
+                *g = enabled;
+            }
+            let is_mini_now = state.is_mini.lock().map(|g| *g).unwrap_or(false);
+            if !is_mini_now {
                 let _ = window.set_always_on_top(enabled);
             }
             let _ = app.emit_to("main", "always-on-top", enabled);
-            return enabled;
+            return Ok(enabled);
         }
         "get-always-on-top" => {
-            return *state.always_on_top.lock().unwrap();
+            return Ok(state.always_on_top.lock().map(|g| *g).unwrap_or(false));
         }
         _ => {}
     }
-    *state.is_mini.lock().unwrap()
+    Ok(state.is_mini.lock().map(|g| *g).unwrap_or(false))
 }
 
 #[tauri::command]
@@ -1595,6 +1624,9 @@ fn main() {
             }
         })
         .setup(|app| {
+            if let Some(main_win) = app.get_webview_window("main") {
+                system::disable_dwm_border(&main_win);
+            }
             let show_i = MenuItem::with_id(app, "show", "Открыть Nexory", true, None::<&str>)?;
             let play_i = MenuItem::with_id(app, "toggle", "Плей / Пауза", true, None::<&str>)?;
             let next_i = MenuItem::with_id(app, "next", "Следующий трек", true, None::<&str>)?;

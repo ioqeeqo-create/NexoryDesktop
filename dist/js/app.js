@@ -327,7 +327,7 @@
 
     const root = document.documentElement;
     const tabsPos = cfg.tabsPosition || cfg.tabsPos || 'left';
-    const tabsStyle = cfg.tabsStyle === 'round' ? 'circle' : (cfg.tabsStyle || 'default');
+    const tabsStyle = cfg.tabsStyle === 'round' ? 'circle' : (cfg.tabsStyle === 'compact' ? 'default' : (cfg.tabsStyle || 'default'));
     const visPlacement = cfg.visPlacement || (cfg.fpVisualizer === false ? 'off' : 'strip');
     const visStyle = cfg.visStyle || 'bars';
 
@@ -398,6 +398,7 @@
 
     // Custom Wallpaper & Dimming (supports local files, saved GIFs, and remote https:// URLs)
     const wpLayer = $('wallpaper-layer');
+    let hasWp = false;
     if (cfg.wallpaperPath) {
       const wUrl = /^https?:\/\/|^data:image\//i.test(cfg.wallpaperPath)
         ? cfg.wallpaperPath
@@ -408,11 +409,13 @@
         wpLayer.style.setProperty('--wp-opacity', String((cfg.wallpaperOpacity ?? 32) / 100));
         wpLayer.classList.toggle('is-animated-wp', /\.gif(?:$|\?)|^data:image\/gif/i.test(String(cfg.wallpaperPath || '')));
         wpLayer.classList.add('active');
+        hasWp = true;
       }
     } else {
       wpLayer.classList.remove('active', 'is-animated-wp');
       wpLayer.style.backgroundImage = '';
     }
+    document.body.classList.toggle('has-wallpaper', hasWp);
     root.style.setProperty('--wall-dim', String(Math.max(0, Math.min(90, Number(cfg.wallpaperDim ?? 0))) / 100));
 
     // Custom CSS
@@ -1912,6 +1915,7 @@
   // ===== FULL-SCREEN PLAYER & KARAOKE DELEGATION (NexoryKaraoke) =====
   function openFullPlayer(withLyrics = null) {
     st.fpOpen = true;
+    document.body.classList.add('fp-open');
     $('full-player').classList.add('open');
     syncLottieDucks();
     wakeAnimLoop();
@@ -1934,6 +1938,7 @@
 
   function closeFullPlayer() {
     st.fpOpen = false;
+    document.body.classList.remove('fp-open');
     $('full-player').classList.remove('open');
     $('lyrics-ctx-popover')?.classList.remove('open');
     syncLottieDucks();
@@ -3233,18 +3238,28 @@
     }
     $('win-drag-strip').addEventListener('dblclick', () => NexoryDesktop.winAction('maximize'));
 
+    let togglingMini = false;
     const toggleMini = async () => {
-      closeSettingsOverlay();
-      const mini = await NexoryDesktop.winAction('toggle-mini');
-      document.body.classList.toggle('mini-mode', Boolean(mini));
-      applyZoomScale();
-      if (mini && window.NexoryMiniPlayer) {
-        window.NexoryMiniPlayer.updateLayout();
-        window.NexoryMiniPlayer.syncTrack(currentTrack());
-        window.NexoryMiniPlayer.syncPlayState(!activeAudio().paused && Boolean(currentTrack()));
-        window.NexoryMiniPlayer.syncModes(st.repeat, st.shuffle);
-        const a = activeAudio();
-        window.NexoryMiniPlayer.updateProgress(a?.currentTime || 0, a?.duration || 0);
+      if (togglingMini) return;
+      togglingMini = true;
+      try {
+        if (st.fpOpen) closeFullPlayer();
+        closeSettingsOverlay();
+        const mini = await NexoryDesktop.winAction('toggle-mini');
+        document.body.classList.toggle('mini-mode', Boolean(mini));
+        applyZoomScale();
+        if (mini && window.NexoryMiniPlayer) {
+          window.NexoryMiniPlayer.updateLayout();
+          window.NexoryMiniPlayer.syncTrack(currentTrack());
+          window.NexoryMiniPlayer.syncPlayState(!activeAudio().paused && Boolean(currentTrack()));
+          window.NexoryMiniPlayer.syncModes(st.repeat, st.shuffle);
+          const a = activeAudio();
+          window.NexoryMiniPlayer.updateProgress(a?.currentTime || 0, a?.duration || 0);
+        }
+      } catch (err) {
+        toast(err?.message || 'Ошибка переключения мини-окна');
+      } finally {
+        togglingMini = false;
       }
     };
     $('btn-dock-mini').onclick = toggleMini;
@@ -4684,8 +4699,13 @@
         setTimeout(() => pushOverlay(true), 180);
       }
     };
+    let ovSliderTimer = 0;
     $('sw-overlay').onclick = () => applyOv({ enabled: !NexoryStore.get().overlay?.enabled });
-    $('range-ov-opacity').oninput = (e) => applyOv({ opacity: Number(e.target.value) / 100 });
+    $('range-ov-opacity').oninput = (e) => {
+      const val = Number(e.target.value) / 100;
+      clearTimeout(ovSliderTimer);
+      ovSliderTimer = setTimeout(() => applyOv({ opacity: val }), 60);
+    };
 
     // Custom Wallpaper & CSS (wallpaperDim & customPresets handled by NexorySettingsUI)
     $('btn-pick-wallpaper').onclick = async () => {
@@ -4702,7 +4722,7 @@
 
     $('btn-reset-settings').onclick = () => {
       NexoryStore.patch({
-        themeGroup: 'amoled', themeMode: 'dark', adaptcover: false, font: 'YS Text', customFontPath: '',
+        themeGroup: 'amoled', themeMode: 'dark', adaptcover: false, font: 'Unbounded + Inter', customFontPath: '',
         fontSize: 15, fontWeight: 'auto', rounding: 'medium', tabsPosition: 'left',
         tabsStyle: 'default', adaptiveTabs: false, autohide: false, windowButtons: 'auto', scaleWindowed: 100,
         wallpaperPath: '', wallpaperDim: 0, customCss: '',

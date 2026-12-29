@@ -225,6 +225,35 @@ impl DiscordState {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub fn disable_dwm_border(window: &tauri::WebviewWindow) {
+    let _ = window.set_shadow(false);
+    if let Ok(hwnd) = window.hwnd() {
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(
+                hwnd: isize,
+                dw_attribute: u32,
+                pv_attribute: *const std::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        unsafe {
+            // DWMWA_BORDER_COLOR (34) = DWMWA_COLOR_NONE (0xFFFFFFFE) removes 1px DWM frame on Win11
+            let color_none: u32 = 0xFFFFFFFE;
+            let _ = DwmSetWindowAttribute(
+                hwnd.0 as isize,
+                34,
+                &color_none as *const u32 as *const std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn disable_dwm_border(_window: &tauri::WebviewWindow) {}
+
 pub fn set_autostart(enabled: bool) -> Result<bool, String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (key, _) = hkcu
@@ -433,7 +462,7 @@ fn compute_overlay_geometry(
 static OVERLAY_OP_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 pub fn hide_overlay(app: &tauri::AppHandle) -> Result<(), String> {
-    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    let _guard = OVERLAY_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = app.emit_to("overlay", "overlay-state-changed", serde_json::json!({ "active": false }));
         let _ = w.hide();
@@ -442,7 +471,7 @@ pub fn hide_overlay(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn destroy_overlay(app: &tauri::AppHandle) -> Result<(), String> {
-    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    let _guard = OVERLAY_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(w) = app.get_webview_window("overlay") {
         let _ = app.emit_to("overlay", "overlay-state-changed", serde_json::json!({ "active": false }));
         let _ = w.hide();
@@ -456,7 +485,7 @@ pub fn apply_overlay(app: &tauri::AppHandle, cfg: &OverlayConfig) -> Result<(), 
         return destroy_overlay(app);
     }
 
-    let _guard = OVERLAY_OP_LOCK.lock().map_err(|e| e.to_string())?;
+    let _guard = OVERLAY_OP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mode = cfg.effective_mode();
     let scale = if cfg.size.is_finite() && cfg.size > 0.0 {
         cfg.size.clamp(0.5, 1.5)
