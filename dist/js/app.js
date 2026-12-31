@@ -4640,6 +4640,22 @@
         }
       };
     }
+    if (typeof NexoryDesktop.onSpotifyAuthAction === 'function') {
+      NexoryDesktop.onSpotifyAuthAction((act) => {
+        if (act === 'retry') {
+          toast('Повторяем вход в Spotify...');
+          NexoryDesktop.spotifyOAuthLogin().catch((e) => toast(`Ошибка входа Spotify: ${e.message || e}`));
+        } else if (act === 'proxy') {
+          openSettingsDrawer('proxy');
+          setTimeout(() => $('inp-proxy-url')?.focus(), 180);
+          toast('Укажи HTTP или SOCKS5 прокси и нажми «Применить», затем повтори вход в Spotify');
+        } else if (act === 'manual') {
+          openSettingsDrawer('integrations');
+          setTimeout(() => $('inp-sp-token')?.focus(), 180);
+          toast('Вставь ClientID:ClientSecret (работает без VPN) или sp_dc и нажми «Проверить»');
+        }
+      });
+    }
     if (typeof NexoryDesktop.onSpotifySession === 'function') {
       NexoryDesktop.onSpotifySession(async (sess) => {
         const spDc = String(sess?.spDc || '').trim();

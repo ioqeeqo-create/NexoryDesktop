@@ -1069,13 +1069,8 @@ async fn deezer_oauth_login(
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
 
-    let saved_proxy = state
-        .db
-        .get_kv("proxyUrl")
-        .ok()
-        .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let saved_proxy = get_saved_proxy(&state.db);
+    let auth_dir = auth_webview_data_dir(saved_proxy.as_deref());
 
     let init_js = r#"
         (function() {
@@ -1111,6 +1106,8 @@ async fn deezer_oauth_login(
     .inner_size(500.0, 720.0)
     .center()
     .resizable(true)
+    .data_directory(auth_dir)
+    .additional_browser_args("--disable-quic")
     .initialization_script(init_js);
 
     if let Some(p_str) = saved_proxy {
@@ -1285,10 +1282,69 @@ fn spotify_capture_init_js(show_hint: bool) -> String {
     )
 }
 
+fn get_saved_proxy(db: &Database) -> Option<String> {
+    if let Ok(Some(v)) = db.get_kv("proxyUrl") {
+        let t = v.trim().to_string();
+        if !t.is_empty() {
+            return Some(t);
+        }
+    }
+    if let Ok(Some(raw)) = db.get_kv("config") {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(p) = val.get("proxyUrl").and_then(|s| s.as_str()) {
+                let t = p.trim().to_string();
+                if !t.is_empty() {
+                    return Some(t);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn auth_webview_data_dir(proxy: Option<&str>) -> PathBuf {
+    let base = app_data_dir().join("auth-webview");
+    let sub = match proxy.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        Some(p) => {
+            let mut h: u64 = 14695981039346656037;
+            for b in p.as_bytes() {
+                h ^= *b as u64;
+                h = h.wrapping_mul(1099511628211);
+            }
+            base.join(format!("proxy-{h:016x}"))
+        }
+        None => base.join("direct"),
+    };
+    let _ = std::fs::create_dir_all(&sub);
+    sub
+}
+
+fn parse_spotify_action_url(u: &tauri::Url) -> Option<String> {
+    if u.host_str() != Some("nexory.local") || u.path() != "/spotify-action" {
+        return None;
+    }
+    if let Some(q) = u.query() {
+        for pair in q.split('&') {
+            if let Some(v) = pair.strip_prefix("act=") {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
 #[tauri::command]
 async fn spotify_oauth_login(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    open_spotify_oauth_window(app, state.db.clone(), state.http.clone()).await
+}
+
+async fn open_spotify_oauth_window(
+    app: tauri::AppHandle,
+    db: Arc<Database>,
+    http_lock: Arc<RwLock<reqwest::Client>>,
 ) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("spotify-auth") {
         let _ = existing.close();
@@ -1305,27 +1361,49 @@ async fn spotify_oauth_login(
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
 
-    let saved_proxy = state
-        .db
-        .get_kv("proxyUrl")
-        .ok()
-        .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let saved_proxy = get_saved_proxy(&db);
+    let auth_dir = auth_webview_data_dir(saved_proxy.as_deref());
+
+    // Fast geo-block probe via reqwest (using configured proxy if set) so Russian IPs without VPN/proxy
+    // never land on www.spotify.com's ERR_SSL_PROTOCOL_ERROR screen and get a clean Nexory help screen instead!
+    let mut is_geo_blocked = false;
+    let probe_client = http_lock.read().ok().map(|g| g.clone());
+    if let Some(client) = probe_client {
+        if let Ok(resp) = client
+            .get("https://accounts.spotify.com/en/login")
+            .timeout(Duration::from_secs(4))
+            .send()
+            .await
+        {
+            let final_u = resp.url().as_str().to_lowercase();
+            if final_u.contains("why-not-available") {
+                is_geo_blocked = true;
+            }
+        }
+    }
 
     let captured = Arc::new(Mutex::new(SpotifySessionPayload::default()));
     let cap_nav = captured.clone();
+    let app_nav = app.clone();
+
+    let start_url = if is_geo_blocked {
+        tauri::WebviewUrl::App("spotify-geo.html".into())
+    } else {
+        tauri::WebviewUrl::External(login_url)
+    };
 
     let mut builder = tauri::WebviewWindowBuilder::new(
         &app,
         "spotify-auth",
-        tauri::WebviewUrl::External(login_url),
+        start_url,
     )
     .title("Вход в Spotify")
     .inner_size(500.0, 720.0)
     .center()
     .resizable(true)
-    .initialization_script(&spotify_capture_init_js(true))
+    .data_directory(auth_dir)
+    .additional_browser_args("--disable-quic")
+    .initialization_script(&spotify_capture_init_js(!is_geo_blocked))
     .on_navigation(move |nav_url| {
         if let Some((tok, exp, cid)) = parse_spotify_session_url(nav_url) {
             if let Ok(mut g) = cap_nav.lock() {
@@ -1333,6 +1411,27 @@ async fn spotify_oauth_login(
                 g.expires_at = exp;
                 g.client_id = cid;
             }
+            return false;
+        }
+        if let Some(act) = parse_spotify_action_url(nav_url) {
+            let app_act = app_nav.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = app_act.get_webview_window("spotify-auth") {
+                    let _ = w.close();
+                }
+                let _ = app_act.emit_to("main", "spotify-auth-action", act);
+            });
+            return false;
+        }
+        if nav_url.as_str().to_lowercase().contains("why-not-available") {
+            let app_geo = app_nav.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = app_geo.get_webview_window("spotify-auth") {
+                    if let Ok(u) = "http://tauri.localhost/spotify-geo.html".parse::<tauri::Url>() {
+                        let _ = w.navigate(u);
+                    }
+                }
+            });
             return false;
         }
         true
@@ -1346,6 +1445,10 @@ async fn spotify_oauth_login(
 
     let win = builder.build().map_err(|e| e.to_string())?;
     let _ = win.set_focus();
+
+    if is_geo_blocked {
+        return Ok(());
+    }
 
     let app_poll = app.clone();
     let cap_poll = captured.clone();
@@ -1405,13 +1508,8 @@ async fn spotify_refresh_session(
         .map_err(|e| e.to_string())?;
     let cookie_url_open = open_url.clone();
 
-    let saved_proxy = state
-        .db
-        .get_kv("proxyUrl")
-        .ok()
-        .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let saved_proxy = get_saved_proxy(&state.db);
+    let auth_dir = auth_webview_data_dir(saved_proxy.as_deref());
 
     let captured = Arc::new(Mutex::new(SpotifySessionPayload::default()));
     let cap_nav = captured.clone();
@@ -1426,6 +1524,8 @@ async fn spotify_refresh_session(
     .visible(false)
     .skip_taskbar(true)
     .focused(false)
+    .data_directory(auth_dir)
+    .additional_browser_args("--disable-quic")
     .initialization_script(&spotify_capture_init_js(false))
     .on_navigation(move |nav_url| {
         if let Some((tok, exp, cid)) = parse_spotify_session_url(nav_url) {
@@ -1841,7 +1941,7 @@ fn main() {
     let data_dir = app_data_dir();
     let db = Arc::new(Database::open(data_dir).expect("Failed to open Nexory SQLite DB"));
 
-    // Apply optional 0% GPU WebView2 software rendering flag before WebView2 initializes
+    // Apply WebView2 flags (--disable-quic avoids ERR_SSL_PROTOCOL_ERROR on RU ISPs/DPI; optional 0% GPU mode)
     let gpu_accel_disabled = db
         .get_kv("config")
         .ok()
@@ -1849,17 +1949,20 @@ fn main() {
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         .and_then(|v| v.get("optDisableGpuAccel").and_then(|b| b.as_bool()))
         .unwrap_or(false);
+    let mut extra_wv_args = vec!["--disable-quic"];
     if gpu_accel_disabled {
-        let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS").unwrap_or_default();
-        let next_args = if existing.trim().is_empty() {
-            "--disable-gpu --disable-gpu-compositing".to_string()
-        } else {
-            format!("{} --disable-gpu --disable-gpu-compositing", existing.trim())
-        };
-        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGS", next_args);
+        extra_wv_args.push("--disable-gpu");
+        extra_wv_args.push("--disable-gpu-compositing");
     }
+    let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    let next_args = if existing.trim().is_empty() {
+        extra_wv_args.join(" ")
+    } else {
+        format!("{} {}", existing.trim(), extra_wv_args.join(" "))
+    };
+    std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", next_args);
 
-    let saved_proxy = db.get_kv("proxyUrl").ok().flatten();
+    let saved_proxy = get_saved_proxy(&db);
     let http_client = system::build_http_client(saved_proxy.as_deref())
         .or_else(|_| system::build_http_client(None))
         .expect("Failed to build reqwest client");

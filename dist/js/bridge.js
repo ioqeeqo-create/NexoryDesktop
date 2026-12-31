@@ -119,6 +119,7 @@ window.NexoryDesktop = (() => {
     onYandexOAuthToken: (cb) => listen('yandex-oauth-token', cb),
     onDeezerArlToken: (cb) => listen('deezer-arl-token', cb),
     onSpotifySession: (cb) => listen('spotify-oauth-session', cb),
+    onSpotifyAuthAction: (cb) => listen('spotify-auth-action', cb),
     onDiscordAppId: (cb) => listen('discord-app-id', cb),
     onUpdateProgress: (cb) => listen('update-progress', cb),
     onWinFocus: (cb) => listen('win-focus', cb),

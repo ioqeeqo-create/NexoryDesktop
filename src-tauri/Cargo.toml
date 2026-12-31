@@ -1,6 +1,6 @@
 [package]
 name = "nexory"
-version = "1.9.0"
+version = "1.9.1"
 description = "Nexory Desktop Music Player"
 authors = ["Nexory"]
 edition = "2021"
