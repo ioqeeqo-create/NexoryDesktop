@@ -36,6 +36,7 @@ impl AudioProxy {
         tokio::spawn(async move {
             loop {
                 if let Ok((sock, _)) = listener.accept().await {
+                    let _ = sock.set_nodelay(true);
                     let st = streams_bg.clone();
                     let ic = img_cache_bg.clone();
                     let hc = http_bg.clone();
@@ -237,7 +238,7 @@ async fn fetch_range_chunk(
                 reqwest::header::USER_AGENT,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
             )
-            .timeout(std::time::Duration::from_secs(6));
+            .timeout(std::time::Duration::from_secs(4));
         match req.send().await {
             Ok(resp) => {
                 let status = resp.status().as_u16();
@@ -291,8 +292,8 @@ async fn fetch_segment_chunked(
     let mut out = Vec::with_capacity(total as usize);
     out.extend_from_slice(&first_bytes);
 
-    // Download remaining 12KB chunks in parallel batches of 6 (~150-250ms per 10s audio segment)
-    for batch in ranges.chunks(6) {
+    // Download remaining 12KB chunks in parallel batches of 14 (~1 single wave per 10s segment)
+    for batch in ranges.chunks(14) {
         let futs = batch
             .iter()
             .map(|&(s, e)| fetch_range_chunk(client, url, s, e));

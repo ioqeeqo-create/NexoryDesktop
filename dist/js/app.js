@@ -1417,6 +1417,7 @@
     const seq = ++st.loadSeq;
     const k = trackKey(track);
     st.loadingTrack = true;
+    st.userPausedDuringLoad = false;
     st.shuffledNextIdx = -1;
 
     applyPerTrackAudioSettings(track);
@@ -1461,10 +1462,14 @@
 
       if (seq !== st.loadSeq || trackKey(currentTrack()) !== k) return;
 
-      const newEl = await AudioFX.crossfadeTo(playableUrl, autoplay, useCrossfade, preloadedMatch);
+      const wantAutoplay = Boolean(autoplay && !st.userPausedDuringLoad);
+      const newEl = await AudioFX.crossfadeTo(playableUrl, wantAutoplay, useCrossfade && wantAutoplay, preloadedMatch);
       if (seq !== st.loadSeq || trackKey(currentTrack()) !== k) {
         try { newEl?.pause?.(); } catch {}
         return;
+      }
+      if (st.userPausedDuringLoad && newEl && !newEl.paused) {
+        try { newEl.pause(); } catch {}
       }
 
       // Assign monotonic _deckSeq ONLY after crossfadeTo succeeds and newEl is active!
@@ -1496,8 +1501,16 @@
       if (NexoryStore.get().autoCacheListened && track.source !== 'local' && !isCached(track)) {
         cacheTrackOffline(track, true);
       }
+      // Early standby preload of next track (~1.8s after play starts) so pressing Next is instant!
+      clearTimeout(st.earlyPreloadTimer);
+      st.earlyPreloadTimer = setTimeout(() => {
+        if (seq === st.loadSeq && !st.loadingTrack) maybePreloadNextTrack();
+      }, 1800);
     } catch (e) {
-      if (seq === st.loadSeq) toast(e.message || 'Не удалось воспроизвести трек');
+      const msg = String(e?.message || e || '');
+      const isAbort = e?.name === 'AbortError'
+        || /interrupted by a call to pause|interrupted by a new load request|play\(\) request was interrupted/i.test(msg);
+      if (!isAbort && seq === st.loadSeq) toast(msg || 'Не удалось воспроизвести трек');
     } finally {
       if (seq === st.loadSeq) {
         st.loadingTrack = false;
@@ -1612,8 +1625,20 @@
     AudioFX.attachDecks(deckA, deckB);
     AudioFX.resumeIfNeeded();
     const a = activeAudio();
-    if (a.paused) a.play().catch(() => {});
-    else a.pause();
+    if (st.loadingTrack) {
+      st.userPausedDuringLoad = !st.userPausedDuringLoad;
+      if (st.userPausedDuringLoad) {
+        try { a.pause(); } catch {}
+      }
+      syncPlayIcons();
+      return;
+    }
+    if (a.paused) {
+      st.userPausedDuringLoad = false;
+      a.play().catch(() => {});
+    } else {
+      a.pause();
+    }
     setTimeout(() => window.NexoryRooms?.onLocalPlaybackChanged?.(), 80);
   }
 

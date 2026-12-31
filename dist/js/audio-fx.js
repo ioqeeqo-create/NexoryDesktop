@@ -602,6 +602,16 @@ const AudioFX = (() => {
     }
   }
 
+  function isBenignPlayAbort(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    const msg = String(err.message || err || '').toLowerCase();
+    return name === 'AbortError'
+      || msg.includes('interrupted by a call to pause')
+      || msg.includes('interrupted by a new load request')
+      || msg.includes('the play() request was interrupted');
+  }
+
   // Exception-safe equal-power crossfade (32-step linearRampToValueAtTime, zero orphaned audio)
   async function crossfadeTo(url, autoplay = true, allowCrossfade = true, preloadedOk = false) {
     if (ctx && ctx.state === 'suspended') {
@@ -670,6 +680,11 @@ const AudioFX = (() => {
           try {
             await standbyDeck.el.play();
           } catch (err) {
+            if (isBenignPlayAbort(err)) {
+              try { standbyDeck.el.pause(); } catch {}
+              resetAudioElement(oldDeck?.el);
+              return standbyDeck.el;
+            }
             if (fadeGen === gen) {
               activeDeckIdx = oldIdx;
               if (ctx && oldDeck) {
@@ -714,7 +729,17 @@ const AudioFX = (() => {
       try { cur.currentTime = 0; } catch {}
       applySpeed(cur);
 
-      if (autoplay) await cur.play();
+      if (autoplay) {
+        try {
+          await cur.play();
+        } catch (err) {
+          if (isBenignPlayAbort(err)) {
+            try { cur.pause(); } catch {}
+            return cur;
+          }
+          throw err;
+        }
+      }
       if (fadeGen !== gen) {
         try { cur.pause(); } catch {}
       }
@@ -746,6 +771,11 @@ const AudioFX = (() => {
     try {
       await newDeck.el.play();
     } catch (err) {
+      if (isBenignPlayAbort(err)) {
+        try { newDeck.el.pause(); } catch {}
+        resetAudioElement(oldDeck?.el);
+        return newDeck.el;
+      }
       if (fadeGen === gen) {
         activeDeckIdx = oldIdx;
         const errT = ctx.currentTime;

@@ -2566,22 +2566,50 @@ const NexoryApi = (() => {
       return score;
     };
 
+    const withTimeout = (p, ms = 2600) => Promise.race([
+      p.catch(() => []),
+      new Promise((resolve) => setTimeout(() => resolve([]), ms)),
+    ]);
+
     const jobs = [];
-    if (track.source !== 'soundcloud') jobs.push(soundcloud.search(query).then((r) => r?.tracks || []));
-    if (track.source !== 'vk' && cfg.vkToken) jobs.push(vk.search(query).then((r) => r?.tracks || []));
-    if (track.source !== 'deezer') jobs.push(deezer.search(query).then((r) => r?.tracks || []));
-    if (track.source !== 'yandex' && cfg.yandexToken) jobs.push(yandex.search(query).then((r) => r?.tracks || []));
+    if (track.source !== 'vk' && cfg.vkToken) jobs.push(withTimeout(vk.search(query).then((r) => r?.tracks || []), 2400));
+    if (track.source !== 'soundcloud') jobs.push(withTimeout(soundcloud.search(query).then((r) => r?.tracks || []), 2600));
+    if (track.source !== 'deezer') jobs.push(withTimeout(deezer.search(query).then((r) => r?.tracks || []), 2400));
+    if (track.source !== 'yandex' && cfg.yandexToken) jobs.push(withTimeout(yandex.search(query).then((r) => r?.tracks || []), 2400));
 
-    const settled = await Promise.allSettled(jobs);
+    // Fast path: race for an early high-confidence match (>= 78 score) while capping total wait at 2.6s
+    let earlyBest = null;
     const candidates = [];
-    for (const s of settled) {
-      if (s.status === 'fulfilled' && Array.isArray(s.value)) {
-        candidates.push(...s.value.slice(0, 12));
+    await new Promise((resolve) => {
+      if (!jobs.length) return resolve();
+      let remaining = jobs.length;
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      const capTimer = setTimeout(finish, 2700);
+      for (const j of jobs) {
+        j.then((list) => {
+          if (Array.isArray(list)) {
+            for (const c of list.slice(0, 10)) {
+              candidates.push(c);
+              if (!earlyBest && scoreCandidate(c) >= 78) {
+                earlyBest = c;
+                clearTimeout(capTimer);
+                finish();
+              }
+            }
+          }
+        }).finally(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            clearTimeout(capTimer);
+            finish();
+          }
+        });
       }
-    }
+    });
 
-    let best = null;
-    let bestScore = 36;
+    let best = earlyBest;
+    let bestScore = earlyBest ? scoreCandidate(earlyBest) : 36;
     for (const cand of candidates) {
       const sc = scoreCandidate(cand);
       if (sc > bestScore) {
@@ -2597,6 +2625,8 @@ const NexoryApi = (() => {
     return best;
   }
 
+  const _playableUrlCache = new Map();
+
   // Returns CORS-safe 127.0.0.1 URL for <audio crossorigin="anonymous"> + WebAudio FX!
   async function resolvePlayableUrl(track) {
     if (!track) throw new Error('Трек не выбран');
@@ -2606,6 +2636,17 @@ const NexoryApi = (() => {
     }
     const cfg = NexoryStore.get();
     const tKey = `${track.source || 'yandex'}:${track.id}`;
+    const cacheKey = `${tKey}|u:${cfg.uncensoredFallback ? 1 : 0}|q:${cfg.audioQuality || 'high'}`;
+    if (!track._skipFallback) {
+      const hit = _playableUrlCache.get(cacheKey);
+      if (hit && Date.now() - hit.ts < 8 * 60 * 1000) {
+        if (hit.uncensoredSource) {
+          track._uncensoredSource = hit.uncensoredSource;
+          track._uncensoredAlt = hit.uncensoredAlt;
+        }
+        return hit.url;
+      }
+    }
 
     // 2. User's saved per-track uncensored override
     if (!track._skipFallback && cfg.uncensoredOverrides?.[tKey]) {
@@ -2666,19 +2707,29 @@ const NexoryApi = (() => {
     }
 
     const { url, headers, isHls } = direct;
+    let finalUrl = url;
     if (isHls) {
       if (window.NexoryDesktop.isNative() && typeof window.NexoryDesktop.registerHlsUrl === 'function') {
         const streamId = `hls_${tKey}_${Date.now()}`;
         const localM3u = await window.NexoryDesktop.registerHlsUrl(streamId, url, headers || {});
-        return `hls::${localM3u}`;
+        finalUrl = `hls::${localM3u}`;
+      } else {
+        finalUrl = `hls::${url}`;
       }
-      return `hls::${url}`;
-    }
-    if (window.NexoryDesktop.isNative()) {
+    } else if (window.NexoryDesktop.isNative()) {
       const streamId = `${tKey}_${Date.now()}`;
-      return window.NexoryDesktop.registerStreamUrl(streamId, url, headers || {});
+      finalUrl = await window.NexoryDesktop.registerStreamUrl(streamId, url, headers || {});
     }
-    return url;
+    if (!track._skipFallback) {
+      if (_playableUrlCache.size > 100) _playableUrlCache.clear();
+      _playableUrlCache.set(cacheKey, {
+        url: finalUrl,
+        ts: Date.now(),
+        uncensoredSource: track._uncensoredSource || null,
+        uncensoredAlt: track._uncensoredAlt || null,
+      });
+    }
+    return finalUrl;
   }
 
   async function importPlaylist(rawInput) {
