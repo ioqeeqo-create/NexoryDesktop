@@ -597,8 +597,9 @@ fn get_autostart() -> bool {
 
 #[tauri::command]
 fn set_proxy(state: tauri::State<'_, AppState>, proxy_url: String) -> Result<bool, String> {
-    let new_client = system::build_http_client(Some(&proxy_url))?;
-    let new_nopool = system::build_http_nopool_client(Some(&proxy_url))?;
+    let norm = system::normalize_proxy_url(&proxy_url);
+    let new_client = system::build_http_client(Some(&norm))?;
+    let new_nopool = system::build_http_nopool_client(Some(&norm))?;
     {
         let mut guard = state.http.write().map_err(|e| e.to_string())?;
         *guard = new_client;
@@ -607,13 +608,14 @@ fn set_proxy(state: tauri::State<'_, AppState>, proxy_url: String) -> Result<boo
         let mut guard = state.http_nopool.write().map_err(|e| e.to_string())?;
         *guard = new_nopool;
     }
-    let _ = state.db.set_kv("proxyUrl", &proxy_url);
+    let _ = state.db.set_kv("proxyUrl", &norm);
     Ok(true)
 }
 
 #[tauri::command]
 async fn test_proxy(proxy_url: String) -> Result<String, String> {
-    let client = system::build_http_client(Some(&proxy_url))?;
+    let norm = system::normalize_proxy_url(&proxy_url);
+    let client = system::build_http_client(Some(&norm))?;
     let r = client
         .get("https://api.ipify.org?format=json")
         .timeout(Duration::from_secs(10))
@@ -1070,7 +1072,11 @@ async fn deezer_oauth_login(
         .map_err(|e| e.to_string())?;
 
     let saved_proxy = get_saved_proxy(&state.db);
-    let auth_dir = auth_webview_data_dir(saved_proxy.as_deref());
+    let effective_proxy = match saved_proxy.as_deref() {
+        Some(p) => system::ensure_webview_proxy_url(p).await,
+        None => None,
+    };
+    let auth_dir = auth_webview_data_dir(effective_proxy.as_ref().map(|u| u.as_str()));
 
     let init_js = r#"
         (function() {
@@ -1110,10 +1116,8 @@ async fn deezer_oauth_login(
     .additional_browser_args("--disable-quic")
     .initialization_script(init_js);
 
-    if let Some(p_str) = saved_proxy {
-        if let Ok(p_url) = p_str.parse::<tauri::Url>() {
-            builder = builder.proxy_url(p_url);
-        }
+    if let Some(p_url) = effective_proxy {
+        builder = builder.proxy_url(p_url);
     }
 
     let win = builder.build().map_err(|e| e.to_string())?;
@@ -1362,7 +1366,11 @@ async fn open_spotify_oauth_window(
         .map_err(|e| e.to_string())?;
 
     let saved_proxy = get_saved_proxy(&db);
-    let auth_dir = auth_webview_data_dir(saved_proxy.as_deref());
+    let effective_proxy = match saved_proxy.as_deref() {
+        Some(p) => system::ensure_webview_proxy_url(p).await,
+        None => None,
+    };
+    let auth_dir = auth_webview_data_dir(effective_proxy.as_ref().map(|u| u.as_str()));
 
     // Fast geo-block probe via reqwest (using configured proxy if set) so Russian IPs without VPN/proxy
     // never land on www.spotify.com's ERR_SSL_PROTOCOL_ERROR screen and get a clean Nexory help screen instead!
@@ -1437,10 +1445,8 @@ async fn open_spotify_oauth_window(
         true
     });
 
-    if let Some(p_str) = saved_proxy {
-        if let Ok(p_url) = p_str.parse::<tauri::Url>() {
-            builder = builder.proxy_url(p_url);
-        }
+    if let Some(p_url) = effective_proxy {
+        builder = builder.proxy_url(p_url);
     }
 
     let win = builder.build().map_err(|e| e.to_string())?;
@@ -1509,7 +1515,11 @@ async fn spotify_refresh_session(
     let cookie_url_open = open_url.clone();
 
     let saved_proxy = get_saved_proxy(&state.db);
-    let auth_dir = auth_webview_data_dir(saved_proxy.as_deref());
+    let effective_proxy = match saved_proxy.as_deref() {
+        Some(p) => system::ensure_webview_proxy_url(p).await,
+        None => None,
+    };
+    let auth_dir = auth_webview_data_dir(effective_proxy.as_ref().map(|u| u.as_str()));
 
     let captured = Arc::new(Mutex::new(SpotifySessionPayload::default()));
     let cap_nav = captured.clone();
@@ -1539,10 +1549,8 @@ async fn spotify_refresh_session(
         true
     });
 
-    if let Some(p_str) = saved_proxy {
-        if let Ok(p_url) = p_str.parse::<tauri::Url>() {
-            builder = builder.proxy_url(p_url);
-        }
+    if let Some(p_url) = effective_proxy {
+        builder = builder.proxy_url(p_url);
     }
 
     let win = builder.build().map_err(|e| e.to_string())?;

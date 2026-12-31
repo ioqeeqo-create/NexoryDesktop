@@ -279,14 +279,32 @@ pub fn get_autostart() -> bool {
     false
 }
 
+pub fn normalize_proxy_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let low = trimmed.to_lowercase();
+    if low.starts_with("http://")
+        || low.starts_with("https://")
+        || low.starts_with("socks5://")
+        || low.starts_with("socks5h://")
+        || low.starts_with("socks4://")
+    {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    }
+}
+
 pub fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Nexory/1.1")
         .connect_timeout(Duration::from_secs(12));
     if let Some(raw) = proxy_url {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            let proxy = reqwest::Proxy::all(trimmed).map_err(|e| format!("Некорректный прокси: {e}"))?;
+        let norm = normalize_proxy_url(raw);
+        if !norm.is_empty() {
+            let proxy = reqwest::Proxy::all(&norm).map_err(|e| format!("Некорректный прокси: {e}"))?;
             b = b.proxy(proxy);
         }
     }
@@ -300,13 +318,269 @@ pub fn build_http_nopool_client(proxy_url: Option<&str>) -> Result<reqwest::Clie
         .pool_max_idle_per_host(0)
         .connect_timeout(Duration::from_secs(8));
     if let Some(raw) = proxy_url {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            let proxy = reqwest::Proxy::all(trimmed).map_err(|e| format!("Некорректный прокси: {e}"))?;
+        let norm = normalize_proxy_url(raw);
+        if !norm.is_empty() {
+            let proxy = reqwest::Proxy::all(&norm).map_err(|e| format!("Некорректный прокси: {e}"))?;
             b = b.proxy(proxy);
         }
     }
     b.build().map_err(|e| e.to_string())
+}
+
+// Local 127.0.0.1 auth-free HTTP CONNECT proxy bridge so WebView2 seamlessly supports
+// authenticated HTTP & SOCKS5 proxies (user:pass@host:port) without 407 or auth popups!
+static WEBVIEW_PROXY_BRIDGES: LazyLock<Mutex<std::collections::HashMap<String, u16>>> =
+    LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+async fn handle_bridge_conn(
+    mut client: tokio::net::TcpStream,
+    is_socks5: bool,
+    up_host: String,
+    up_port: u16,
+    up_user: String,
+    up_pass: String,
+) {
+    use base64::Engine as _;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 2048];
+    let header_end = loop {
+        match tokio::time::timeout(Duration::from_secs(10), client.read(&mut tmp)).await {
+            Ok(Ok(0)) | Err(_) | Ok(Err(_)) => return,
+            Ok(Ok(n)) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                if buf.len() > 32768 {
+                    return;
+                }
+            }
+        }
+    };
+
+    let head_str = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    let mut lines = head_str.split("\r\n");
+    let first_line = lines.next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+    if method.is_empty() || target.is_empty() {
+        return;
+    }
+
+    let Ok(Ok(mut upstream)) = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::net::TcpStream::connect((up_host.as_str(), up_port)),
+    )
+    .await
+    else {
+        let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+        return;
+    };
+
+    if is_socks5 {
+        // Parse target host:port (works for CONNECT host:port and plain http://host[:port]/...)
+        let (dst_host, dst_port): (String, u16) = if method.eq_ignore_ascii_case("CONNECT") {
+            let mut sp = target.rsplitn(2, ':');
+            let p = sp.next().and_then(|x| x.parse::<u16>().ok()).unwrap_or(443);
+            let h = sp.next().unwrap_or(target).trim_matches(['[', ']']).to_string();
+            (h, p)
+        } else if let Ok(u) = tauri::Url::parse(target) {
+            (u.host_str().unwrap_or("").to_string(), u.port_or_known_default().unwrap_or(80))
+        } else {
+            let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+            return;
+        };
+
+        // SOCKS5 greeting
+        let greet: &[u8] = if up_user.is_empty() && up_pass.is_empty() {
+            &[0x05, 0x01, 0x00]
+        } else {
+            &[0x05, 0x02, 0x00, 0x02]
+        };
+        if upstream.write_all(greet).await.is_err() {
+            return;
+        }
+        let mut g_resp = [0u8; 2];
+        if upstream.read_exact(&mut g_resp).await.is_err() || g_resp[0] != 0x05 {
+            return;
+        }
+        if g_resp[1] == 0x02 {
+            let ub = up_user.as_bytes();
+            let pb = up_pass.as_bytes();
+            let mut auth_pkt = Vec::with_capacity(3 + ub.len() + pb.len());
+            auth_pkt.push(0x01);
+            auth_pkt.push(ub.len().min(255) as u8);
+            auth_pkt.extend_from_slice(&ub[..ub.len().min(255)]);
+            auth_pkt.push(pb.len().min(255) as u8);
+            auth_pkt.extend_from_slice(&pb[..pb.len().min(255)]);
+            if upstream.write_all(&auth_pkt).await.is_err() {
+                return;
+            }
+            let mut a_resp = [0u8; 2];
+            if upstream.read_exact(&mut a_resp).await.is_err() || a_resp[1] != 0x00 {
+                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+                return;
+            }
+        } else if g_resp[1] != 0x00 {
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+            return;
+        }
+
+        // SOCKS5 CONNECT (ATYP = 0x03 domain)
+        let hb = dst_host.as_bytes();
+        let mut conn_pkt = Vec::with_capacity(7 + hb.len());
+        conn_pkt.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, hb.len().min(255) as u8]);
+        conn_pkt.extend_from_slice(&hb[..hb.len().min(255)]);
+        conn_pkt.extend_from_slice(&dst_port.to_be_bytes());
+        if upstream.write_all(&conn_pkt).await.is_err() {
+            return;
+        }
+        let mut c_hdr = [0u8; 4];
+        if upstream.read_exact(&mut c_hdr).await.is_err() || c_hdr[1] != 0x00 {
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+            return;
+        }
+        let skip_len = match c_hdr[3] {
+            0x01 => 6,
+            0x04 => 18,
+            0x03 => {
+                let mut lb = [0u8; 1];
+                if upstream.read_exact(&mut lb).await.is_err() {
+                    return;
+                }
+                lb[0] as usize + 2
+            }
+            _ => return,
+        };
+        let mut discard = vec![0u8; skip_len];
+        if upstream.read_exact(&mut discard).await.is_err() {
+            return;
+        }
+
+        if method.eq_ignore_ascii_case("CONNECT") {
+            if client
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .is_err()
+            {
+                return;
+            }
+            if buf.len() > header_end {
+                let _ = upstream.write_all(&buf[header_end..]).await;
+            }
+        } else {
+            // Rewrite absolute URI to path for origin server over SOCKS5
+            let mut out = String::new();
+            if let Ok(u) = tauri::Url::parse(target) {
+                let path_q = match u.query() {
+                    Some(q) => format!("{}?{q}", u.path()),
+                    None => u.path().to_string(),
+                };
+                out.push_str(&format!("{method} {path_q} HTTP/1.1\r\n"));
+            } else {
+                out.push_str(first_line);
+                out.push_str("\r\n");
+            }
+            for ln in lines {
+                if ln.is_empty() || ln.to_lowercase().starts_with("proxy-") {
+                    continue;
+                }
+                out.push_str(ln);
+                out.push_str("\r\n");
+            }
+            out.push_str("\r\n");
+            if upstream.write_all(out.as_bytes()).await.is_err() {
+                return;
+            }
+            if buf.len() > header_end {
+                let _ = upstream.write_all(&buf[header_end..]).await;
+            }
+        }
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    } else {
+        // Upstream HTTP proxy: inject Proxy-Authorization: Basic ... and tunnel directly
+        let cred = base64::engine::general_purpose::STANDARD.encode(format!("{up_user}:{up_pass}"));
+        let mut out = String::with_capacity(head_str.len() + cred.len() + 48);
+        out.push_str(first_line);
+        out.push_str("\r\n");
+        for ln in lines {
+            if ln.is_empty() {
+                continue;
+            }
+            if ln.to_lowercase().starts_with("proxy-authorization:") {
+                continue;
+            }
+            out.push_str(ln);
+            out.push_str("\r\n");
+        }
+        out.push_str(&format!("Proxy-Authorization: Basic {cred}\r\n\r\n"));
+        if upstream.write_all(out.as_bytes()).await.is_err() {
+            return;
+        }
+        if buf.len() > header_end {
+            let _ = upstream.write_all(&buf[header_end..]).await;
+        }
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    }
+}
+
+pub async fn ensure_webview_proxy_url(raw_proxy: &str) -> Option<tauri::Url> {
+    let norm = normalize_proxy_url(raw_proxy);
+    if norm.is_empty() {
+        return None;
+    }
+    let parsed = norm.parse::<tauri::Url>().ok()?;
+    let user = urlencoding::decode(parsed.username())
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| parsed.username().to_string());
+    let pass = parsed
+        .password()
+        .map(|p| {
+            urlencoding::decode(p)
+                .map(|c| c.into_owned())
+                .unwrap_or_else(|_| p.to_string())
+        })
+        .unwrap_or_default();
+
+    if user.is_empty() && pass.is_empty() {
+        return Some(parsed);
+    }
+
+    if let Ok(map) = WEBVIEW_PROXY_BRIDGES.lock() {
+        if let Some(&port) = map.get(&norm) {
+            return format!("http://127.0.0.1:{port}").parse::<tauri::Url>().ok();
+        }
+    }
+
+    let up_host = parsed.host_str()?.to_string();
+    let up_port = parsed.port_or_known_default().unwrap_or(8080);
+    let is_socks5 = parsed.scheme().starts_with("socks");
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
+    let local_port = listener.local_addr().ok()?.port();
+
+    if let Ok(mut map) = WEBVIEW_PROXY_BRIDGES.lock() {
+        map.insert(norm, local_port);
+    }
+
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            let h = up_host.clone();
+            let u = user.clone();
+            let p = pass.clone();
+            tauri::async_runtime::spawn(async move {
+                handle_bridge_conn(stream, is_socks5, h, up_port, u, p).await;
+            });
+        }
+    });
+
+    format!("http://127.0.0.1:{local_port}").parse::<tauri::Url>().ok()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
