@@ -100,6 +100,8 @@ window.NexoryDesktop = (() => {
     relaunchApp: () => invoke('relaunch_app'),
     yandexOAuthLogin: () => invoke('yandex_oauth_login'),
     deezerOAuthLogin: () => invoke('deezer_oauth_login'),
+    spotifyOAuthLogin: () => invoke('spotify_oauth_login'),
+    spotifyRefreshSession: () => invoke('spotify_refresh_session'),
     discordOAuthLogin: () => invoke('discord_oauth_login'),
     checkAppUpdate: () => invoke('check_app_update'),
     installAppUpdate: (downloadUrl, isPortable) => invoke('install_app_update', {
@@ -116,6 +118,7 @@ window.NexoryDesktop = (() => {
     onFilesDropped: (cb) => listen('files-dropped', cb),
     onYandexOAuthToken: (cb) => listen('yandex-oauth-token', cb),
     onDeezerArlToken: (cb) => listen('deezer-arl-token', cb),
+    onSpotifySession: (cb) => listen('spotify-oauth-session', cb),
     onDiscordAppId: (cb) => listen('discord-app-id', cb),
     onUpdateProgress: (cb) => listen('update-progress', cb),
     onWinFocus: (cb) => listen('win-focus', cb),

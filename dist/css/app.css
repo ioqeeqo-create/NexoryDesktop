@@ -3644,6 +3644,33 @@ html[data-opt-mode="gaming"] .threed-viewport {
 .btn-deezer-login:active { transform: translateY(0); }
 .btn-deezer-login img { width: 17px; height: 17px; filter: brightness(0) invert(1); }
 
+/* ===== SPOTIFY BRAND BUTTON & LOGO BOX (1:1 DOTIFY #1ED760) ===== */
+.int-logo-box.spotify {
+  background: rgba(30, 215, 96, .15);
+  border-color: rgba(30, 215, 96, .34);
+  padding: 7px;
+}
+.int-logo-box.spotify img { object-fit: contain; }
+.btn-spotify-login {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1ed760 0%, #16b850 100%);
+  color: #06150b;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(30, 215, 96, .28);
+  transition: transform .14s ease, filter .15s ease, box-shadow .15s ease;
+}
+.btn-spotify-login:hover { filter: brightness(1.06); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(30, 215, 96, .42); }
+.btn-spotify-login:active { transform: translateY(0); }
+.btn-spotify-login img { width: 17px; height: 17px; filter: brightness(0); }
+
 /* Clickable artist links in Dock / Main Player / Full Player */
 .artist-link-click { cursor: pointer; transition: color .14s ease, opacity .14s ease; }
 .artist-link-click:hover { color: var(--text-primary) !important; text-decoration: underline; text-underline-offset: 2px; }
@@ -3743,6 +3770,7 @@ html[data-opt-mode="gaming"] .threed-viewport {
   z-index: 3;
 }
 .dot-art-src-dot.src-yandex { background: #facc15; }
+.dot-art-src-dot.src-spotify { background: #1ed760; }
 .dot-art-src-dot.src-deezer { background: #8b5cf6; }
 .dot-art-src-dot.src-soundcloud { background: #f97316; }
 .dot-art-src-dot.src-vk { background: #3b82f6; }
@@ -3879,6 +3907,7 @@ body.view-is-artist .main-stage {
   color: rgba(255, 255, 255, .86);
   backdrop-filter: blur(10px);
 }
+.dot-artist-src-tag.src-spotify { border-color: rgba(30, 215, 96, .5); color: #86efac; }
 .dot-artist-src-tag.src-deezer { border-color: rgba(139, 92, 246, .5); color: #d8b4fe; }
 .dot-artist-src-tag.src-soundcloud { border-color: rgba(249, 115, 22, .5); color: #fdba74; }
 .dot-artist-src-tag.src-yandex { border-color: rgba(250, 204, 21, .45); color: #fef08a; }

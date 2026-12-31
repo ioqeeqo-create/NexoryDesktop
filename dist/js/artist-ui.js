@@ -387,9 +387,10 @@ window.NexoryArtistUI = (() => {
     const feats = art.feats || [];
     const related = art.related || [];
     const hasTracks = totalPopular > 0;
-    const sourceBadge = art.source === 'deezer' ? 'Deezer'
-      : (art.source === 'soundcloud' ? 'SoundCloud'
-        : (art.source === 'yandex' ? 'Яндекс Музыка' : (art.source === 'vk' ? 'VK Музыка' : 'Локально')));
+    const sourceBadge = art.source === 'spotify' ? 'Spotify'
+      : (art.source === 'deezer' ? 'Deezer'
+        : (art.source === 'soundcloud' ? 'SoundCloud'
+          : (art.source === 'yandex' ? 'Яндекс Музыка' : (art.source === 'vk' ? 'VK Музыка' : 'Локально'))));
 
     root.innerHTML = `
       <div class="dot-artist-page ${art._skeleton ? 'is-loading' : ''}">

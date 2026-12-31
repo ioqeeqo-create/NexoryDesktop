@@ -1151,6 +1151,326 @@ async fn deezer_oauth_login(
     Ok(())
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpotifySessionPayload {
+    sp_dc: String,
+    access_token: String,
+    expires_at: u64,
+    client_id: String,
+}
+
+fn parse_spotify_session_url(u: &tauri::Url) -> Option<(String, u64, String)> {
+    if u.host_str() != Some("nexory.local") || u.path() != "/spotify-session-done" {
+        return None;
+    }
+    let mut tok = String::new();
+    let mut exp: u64 = 0;
+    let mut cid = String::new();
+    if let Some(q) = u.query() {
+        for pair in q.split('&') {
+            if let Some(v) = pair.strip_prefix("access_token=") {
+                tok = urlencoding::decode(v).map(|c| c.into_owned()).unwrap_or_else(|_| v.to_string());
+            } else if let Some(v) = pair.strip_prefix("expires_at=") {
+                exp = v.parse::<u64>().unwrap_or(0);
+            } else if let Some(v) = pair.strip_prefix("client_id=") {
+                cid = urlencoding::decode(v).map(|c| c.into_owned()).unwrap_or_else(|_| v.to_string());
+            }
+        }
+    }
+    let clean = tok.trim().to_string();
+    if clean.len() > 20 {
+        Some((clean, exp, cid.trim().to_string()))
+    } else {
+        None
+    }
+}
+
+fn spotify_capture_init_js(show_hint: bool) -> String {
+    let hint_code = if show_hint {
+        r#"
+            function injectHint() {
+                if (!document.body) return;
+                var d = document.getElementById('nx-sp-oauth-hint');
+                if (!d) {
+                    d = document.createElement('div');
+                    d.id = 'nx-sp-oauth-hint';
+                    d.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:999999;background:#1ED760;color:#08160d;padding:10px 18px;border-radius:999px;font:700 12.5px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.48);pointer-events:none;max-width:92vw;text-align:center;';
+                    document.body.appendChild(d);
+                }
+                var href = String(window.location.href || '').toLowerCase();
+                var txt = (document.body.innerText || '').toLowerCase();
+                if (href.indexOf('why-not-available') !== -1 || txt.indexOf('not available in your country') !== -1 || txt.indexOf('недоступен в вашей стране') !== -1) {
+                    d.style.background = '#ea580c';
+                    d.style.color = '#fff';
+                    d.textContent = 'Spotify ограничил вход с РФ IP — включи VPN или прокси в Настройках → Прокси (или введи Client ID:Secret — работает без VPN!)';
+                } else {
+                    d.style.background = '#1ED760';
+                    d.style.color = '#08160d';
+                    d.textContent = 'Nexory: Войдите в аккаунт Spotify — сессия подхватится автоматически';
+                }
+            }
+            injectHint();
+            setInterval(injectHint, 850);
+        "#
+    } else {
+        ""
+    };
+
+    format!(
+        r#"
+        (function() {{
+            var sentTok = '';
+            function reportSession(tok, exp, cid, isAnon) {{
+                if (!tok || typeof tok !== 'string' || tok.length < 24) return;
+                if (isAnon === true) return;
+                if (sentTok === tok) return;
+                sentTok = tok;
+                var q = 'access_token=' + encodeURIComponent(tok)
+                    + '&expires_at=' + encodeURIComponent(String(Number(exp || 0) || (Date.now() + 3300000)))
+                    + '&client_id=' + encodeURIComponent(String(cid || ''));
+                try {{ window.location.href = 'https://nexory.local/spotify-session-done?' + q; }} catch (e) {{}}
+            }}
+            function tryObj(d) {{
+                if (!d || typeof d !== 'object') return;
+                if (d.accessToken && d.isAnonymous === false) {{
+                    reportSession(d.accessToken, d.accessTokenExpirationTimestampMs, d.clientId, false);
+                }} else if (d.access_token && d.isAnonymous !== true) {{
+                    reportSession(d.access_token, Date.now() + Number(d.expires_in || 3600) * 1000, d.client_id || '', false);
+                }}
+            }}
+            var origFetch = window.fetch;
+            if (typeof origFetch === 'function') {{
+                window.fetch = function() {{
+                    var args = arguments;
+                    var u = '';
+                    try {{ u = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? args[0].url : ''); }} catch (e) {{}}
+                    var p = origFetch.apply(this, args);
+                    if (u && (u.indexOf('/api/token') !== -1 || u.indexOf('get_access_token') !== -1)) {{
+                        p.then(function(res) {{
+                            try {{ res.clone().json().then(tryObj).catch(function(){{}}); }} catch (e) {{}}
+                        }}).catch(function(){{}});
+                    }}
+                    return p;
+                }};
+            }}
+            try {{
+                var origOpen = XMLHttpRequest.prototype.open;
+                var origSend = XMLHttpRequest.prototype.send;
+                XMLHttpRequest.prototype.open = function(m, u) {{
+                    this.__nxUrl = String(u || '');
+                    return origOpen.apply(this, arguments);
+                }};
+                XMLHttpRequest.prototype.send = function() {{
+                    var self = this;
+                    if (self.__nxUrl && (self.__nxUrl.indexOf('/api/token') !== -1 || self.__nxUrl.indexOf('get_access_token') !== -1)) {{
+                        self.addEventListener('load', function() {{
+                            try {{ tryObj(JSON.parse(self.responseText)); }} catch (e) {{}}
+                        }});
+                    }}
+                    return origSend.apply(this, arguments);
+                }};
+            }} catch (e) {{}}
+            function scanDom() {{
+                try {{
+                    var el = document.getElementById('session');
+                    if (el && el.textContent) tryObj(JSON.parse(el.textContent));
+                }} catch (e) {{}}
+            }}
+            scanDom();
+            setInterval(scanDom, 700);
+            {hint_code}
+        }})();
+    "#
+    )
+}
+
+#[tauri::command]
+async fn spotify_oauth_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("spotify-auth") {
+        let _ = existing.close();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    // 1:1 Dotify Spotify cookie + web-player session login flow
+    let login_url = "https://accounts.spotify.com/en/login?continue=https:%2F%2Fopen.spotify.com%2F"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+    let cookie_url_open = "https://open.spotify.com/"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+    let cookie_url_acc = "https://accounts.spotify.com/"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let saved_proxy = state
+        .db
+        .get_kv("proxyUrl")
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let captured = Arc::new(Mutex::new(SpotifySessionPayload::default()));
+    let cap_nav = captured.clone();
+
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "spotify-auth",
+        tauri::WebviewUrl::External(login_url),
+    )
+    .title("Вход в Spotify")
+    .inner_size(500.0, 720.0)
+    .center()
+    .resizable(true)
+    .initialization_script(&spotify_capture_init_js(true))
+    .on_navigation(move |nav_url| {
+        if let Some((tok, exp, cid)) = parse_spotify_session_url(nav_url) {
+            if let Ok(mut g) = cap_nav.lock() {
+                g.access_token = tok;
+                g.expires_at = exp;
+                g.client_id = cid;
+            }
+            return false;
+        }
+        true
+    });
+
+    if let Some(p_str) = saved_proxy {
+        if let Ok(p_url) = p_str.parse::<tauri::Url>() {
+            builder = builder.proxy_url(p_url);
+        }
+    }
+
+    let win = builder.build().map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+
+    let app_poll = app.clone();
+    let cap_poll = captured.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut sp_dc_seen_ticks: u32 = 0;
+        for _ in 0..500 {
+            tokio::time::sleep(Duration::from_millis(550)).await;
+            let Some(w) = app_poll.get_webview_window("spotify-auth") else {
+                break;
+            };
+            let mut found_sp_dc: Option<String> = None;
+            for u in [&cookie_url_open, &cookie_url_acc] {
+                if let Ok(cookies) = w.cookies_for_url(u.clone()) {
+                    if let Some(c) = cookies.iter().find(|c| c.name() == "sp_dc" && c.value().trim().len() >= 24) {
+                        found_sp_dc = Some(c.value().trim().to_string());
+                        break;
+                    }
+                }
+            }
+            let payload = {
+                let mut g = cap_poll.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(dc) = found_sp_dc {
+                    g.sp_dc = dc;
+                }
+                g.clone()
+            };
+
+            let has_tok = !payload.access_token.is_empty();
+            let has_dc = !payload.sp_dc.is_empty();
+            if has_dc {
+                sp_dc_seen_ticks += 1;
+            }
+            // Emit immediately once we have accessToken (ideally with sp_dc), or after ~4.5s if only sp_dc arrived
+            if (has_tok && has_dc) || (has_tok && sp_dc_seen_ticks >= 2) || (has_dc && sp_dc_seen_ticks >= 9) {
+                let _ = app_poll.emit_to("main", "spotify-oauth-session", payload);
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let _ = w.close();
+                break;
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn spotify_refresh_session(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<SpotifySessionPayload, String> {
+    if let Some(existing) = app.get_webview_window("spotify-refresh") {
+        let _ = existing.close();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+    }
+    let open_url = "https://open.spotify.com/"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+    let cookie_url_open = open_url.clone();
+
+    let saved_proxy = state
+        .db
+        .get_kv("proxyUrl")
+        .ok()
+        .flatten()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let captured = Arc::new(Mutex::new(SpotifySessionPayload::default()));
+    let cap_nav = captured.clone();
+
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "spotify-refresh",
+        tauri::WebviewUrl::External(open_url),
+    )
+    .title("Nexory Spotify Sync")
+    .inner_size(640.0, 480.0)
+    .visible(false)
+    .skip_taskbar(true)
+    .focused(false)
+    .initialization_script(&spotify_capture_init_js(false))
+    .on_navigation(move |nav_url| {
+        if let Some((tok, exp, cid)) = parse_spotify_session_url(nav_url) {
+            if let Ok(mut g) = cap_nav.lock() {
+                g.access_token = tok;
+                g.expires_at = exp;
+                g.client_id = cid;
+            }
+            return false;
+        }
+        true
+    });
+
+    if let Some(p_str) = saved_proxy {
+        if let Ok(p_url) = p_str.parse::<tauri::Url>() {
+            builder = builder.proxy_url(p_url);
+        }
+    }
+
+    let win = builder.build().map_err(|e| e.to_string())?;
+
+    let mut result = SpotifySessionPayload::default();
+    for _ in 0..26 {
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        if let Ok(cookies) = win.cookies_for_url(cookie_url_open.clone()) {
+            if let Some(c) = cookies.iter().find(|c| c.name() == "sp_dc" && c.value().trim().len() >= 24) {
+                if let Ok(mut g) = captured.lock() {
+                    g.sp_dc = c.value().trim().to_string();
+                }
+            }
+        }
+        let snap = captured.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !snap.access_token.is_empty() {
+            result = snap;
+            break;
+        }
+    }
+    let _ = win.close();
+    if result.access_token.is_empty() {
+        Err("Не удалось автоматически обновить сессию Spotify — нажми «Войти через Spotify» или проверь VPN/прокси".into())
+    } else {
+        Ok(result)
+    }
+}
+
 #[tauri::command]
 async fn discord_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("discord-auth") {
@@ -1739,6 +2059,8 @@ fn main() {
             relaunch_app,
             yandex_oauth_login,
             deezer_oauth_login,
+            spotify_oauth_login,
+            spotify_refresh_session,
             discord_oauth_login,
             check_app_update,
             install_app_update

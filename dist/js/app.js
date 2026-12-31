@@ -187,6 +187,7 @@
     if (t.source === 'vk') return 'VK';
     if (t.source === 'soundcloud') return 'SC';
     if (t.source === 'deezer') return 'DZ';
+    if (t.source === 'spotify') return 'SP';
     return 'YM';
   }
   function allKnownTracks() {
@@ -674,6 +675,9 @@
     setBadge('ym-status-pill', Boolean(cfg.yandexToken), cfg.yandexToken ? (cfg.yandexUser || 'Подключено') : 'Не подключено');
     setBadge('vk-status-pill', Boolean(cfg.vkToken), cfg.vkToken ? (cfg.vkUser || 'Подключено') : 'Не подключено');
     setBadge('sc-status-pill', true, cfg.scClientId ? 'Подключено' : 'Авто');
+    const spOk = NexoryApi.spotify.isConfigured();
+    setBadge('sp-status-pill', spOk, spOk ? (cfg.spotifyUser || 'Подключено') : 'Не подключено');
+    $('btn-sp-import-lib')?.classList.toggle('hidden', !Boolean(cfg.spotifySpDc || (cfg.spotifyAccessToken && cfg.spotifyProduct && cfg.spotifyProduct !== 'catalog')));
     setBadge('dz-status-pill', Boolean(cfg.deezerArl), cfg.deezerArl ? (cfg.deezerUser || 'Подключено') : 'Публичный доступ');
   }
 
@@ -1104,7 +1108,21 @@
       };
       renderSearchResultsInto(target, q);
     } catch (e) {
-      target.innerHTML = `<div style="padding:18px;text-align:center;color:#f87171;font-size:13px">${escHtml(e.message || 'Ошибка поиска')}</div>`;
+      if (st.searchSource === 'spotify' && !NexoryApi.spotify.isConfigured()) {
+        target.innerHTML = `
+          <div style="padding:20px 16px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px">
+            <div style="font-size:13.5px;color:var(--text-secondary)">Чтобы искать в Spotify — подключи аккаунт в 1 клик (или Client ID:Secret)</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+              <button type="button" class="btn-spotify-login" style="flex:0 0 auto;padding:0 18px" data-quick-sp-login="1">
+                <img src="assets/images/source-spotify.svg" alt="" />
+                <span>Войти через Spotify</span>
+              </button>
+              <button type="button" class="btn-secondary" data-quick-open-int="1">Настройки интеграций</button>
+            </div>
+          </div>`;
+      } else {
+        target.innerHTML = `<div style="padding:18px;text-align:center;color:#f87171;font-size:13px">${escHtml(e.message || 'Ошибка поиска')}</div>`;
+      }
     }
   }
 
@@ -2255,10 +2273,11 @@
       b.classList.toggle('on', Boolean(text && isOn));
     };
 
-    const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId, cfg.deezerArl].filter((v) => String(v || '').trim()).length;
+    const spConnected = NexoryApi.spotify.isConfigured() ? '1' : '';
+    const connected = [cfg.yandexToken, cfg.vkToken, cfg.scClientId, cfg.deezerArl, spConnected].filter((v) => String(v || '').trim()).length;
     const optMode = getOptMode(cfg);
     setBadge('optimization', optMode === 'gaming' ? 'Игры' : (optMode === 'normal' ? 'Обычн.' : ''), optMode !== 'none');
-    setBadge('integrations', connected > 0 ? `${connected}/4` : '', connected > 0);
+    setBadge('integrations', connected > 0 ? `${connected}/5` : '', connected > 0);
     setBadge('audio', cfOn ? `${fx.crossfadeSec || 4}с` : '', cfOn);
     setBadge('overlay', ovOn ? 'Вкл' : '', ovOn);
     setBadge('proxy', String(cfg.proxyUrl || '').trim() ? 'Вкл' : '', Boolean(String(cfg.proxyUrl || '').trim()));
@@ -2286,6 +2305,11 @@
     $('inp-ym-token').value = cfg.yandexToken || '';
     $('inp-vk-token').value = cfg.vkToken || '';
     $('inp-sc-id').value = cfg.scClientId || '';
+    if ($('inp-sp-token')) {
+      $('inp-sp-token').value = cfg.spotifyClientId && cfg.spotifyClientSecret
+        ? `${cfg.spotifyClientId}:${cfg.spotifyClientSecret}`
+        : (cfg.spotifySpDc || '');
+    }
     if ($('inp-dz-arl')) $('inp-dz-arl').value = cfg.deezerArl || '';
     $('inp-gw-url').value = cfg.gatewayUrl || '';
     $('inp-gw-secret').value = cfg.gatewaySecret || '';
@@ -2874,7 +2898,8 @@
           try {
             toast('Загружаем альбом...');
             let res = null;
-            if (source === 'deezer') res = await NexoryApi.deezer.getAlbumTracks(id);
+            if (source === 'spotify') res = await NexoryApi.spotify.getAlbumTracks(id);
+            else if (source === 'deezer') res = await NexoryApi.deezer.getAlbumTracks(id);
             else if (source === 'soundcloud') res = await NexoryApi.soundcloud.getPlaylistTracks(id);
             else res = await NexoryApi.yandex.getAlbumTracks(id);
             if (!res?.tracks?.length) {
@@ -3527,6 +3552,17 @@
     $('win-search-types')?.addEventListener('click', handleTypeSwitch);
 
     const handleSearchResultClick = async (e) => {
+      if (e.target.closest('[data-quick-sp-login]')) {
+        closeTopSearch();
+        toast('Открываем окно входа Spotify...');
+        NexoryDesktop.spotifyOAuthLogin().catch((err) => toast(`Ошибка входа Spotify: ${err.message || err}`));
+        return;
+      }
+      if (e.target.closest('[data-quick-open-int]')) {
+        closeTopSearch();
+        openSettingsDrawer('integrations');
+        return;
+      }
       if (e.target.closest('#btn-clear-sh')) {
         NexoryStore.patch({ searchHistory: [] });
         renderSearchResultsInto($('top-search-results'), '');
@@ -3540,14 +3576,16 @@
         const a = st.searchData.albums[Number(alb.dataset.salbum)];
         if (a) {
           closeTopSearch();
-          if (a.source === 'yandex' || a.source === 'deezer' || a.source === 'soundcloud') {
+          if (a.source === 'yandex' || a.source === 'deezer' || a.source === 'soundcloud' || a.source === 'spotify') {
             toast('Загружаем альбом...');
             try {
-              const res = a.source === 'deezer'
-                ? await NexoryApi.deezer.getAlbumTracks(a.id)
-                : (a.source === 'soundcloud'
-                  ? await NexoryApi.soundcloud.getPlaylistTracks(a.id)
-                  : await NexoryApi.yandex.getAlbumTracks(a.id));
+              const res = a.source === 'spotify'
+                ? await NexoryApi.spotify.getAlbumTracks(a.id)
+                : (a.source === 'deezer'
+                  ? await NexoryApi.deezer.getAlbumTracks(a.id)
+                  : (a.source === 'soundcloud'
+                    ? await NexoryApi.soundcloud.getPlaylistTracks(a.id)
+                    : await NexoryApi.yandex.getAlbumTracks(a.id)));
               st.detail = { type: 'album', title: res.title || a.title, cover: res.cover || a.cover, tracks: res.tracks || [] };
               switchView('library');
             } catch (err) { toast(err.message); }
@@ -3593,14 +3631,16 @@
         const p = st.searchData.playlists[Number(plBtn.dataset.splaylist)];
         if (p) {
           closeTopSearch();
-          if (p.source === 'yandex' || p.source === 'deezer' || p.source === 'soundcloud') {
+          if (p.source === 'yandex' || p.source === 'deezer' || p.source === 'soundcloud' || p.source === 'spotify') {
             toast('Загружаем плейлист...');
             try {
-              const res = p.source === 'deezer'
-                ? await NexoryApi.deezer.getPlaylistTracks(p.id)
-                : (p.source === 'soundcloud'
-                  ? await NexoryApi.soundcloud.getPlaylistTracks(p.id)
-                  : await NexoryApi.yandex.getPlaylistTracks(p.ownerUid, p.kind));
+              const res = p.source === 'spotify'
+                ? await NexoryApi.spotify.getPlaylistTracks(p.id)
+                : (p.source === 'deezer'
+                  ? await NexoryApi.deezer.getPlaylistTracks(p.id)
+                  : (p.source === 'soundcloud'
+                    ? await NexoryApi.soundcloud.getPlaylistTracks(p.id)
+                    : await NexoryApi.yandex.getPlaylistTracks(p.ownerUid, p.kind)));
               st.detail = { type: 'playlist_preview', title: res.title || p.title, cover: res.cover || p.cover, tracks: res.tracks || [] };
               switchView('library');
             } catch (err) { toast(err.message); }
@@ -4588,6 +4628,108 @@
       NexoryStore.patch({ scClientId: '' });
       syncSettingsControls(); toast('SoundCloud Client ID сброшен (включён автоподбор)');
     };
+
+    // Spotify 1-click Dotify-style login + manual sp_dc / ClientID:ClientSecret + personal library import
+    if ($('btn-sp-oauth-login')) {
+      $('btn-sp-oauth-login').onclick = async () => {
+        try {
+          toast('Открываем окно входа Spotify...');
+          await NexoryDesktop.spotifyOAuthLogin();
+        } catch (e) {
+          toast(`Ошибка входа Spotify: ${e.message || e}`);
+        }
+      };
+    }
+    if (typeof NexoryDesktop.onSpotifySession === 'function') {
+      NexoryDesktop.onSpotifySession(async (sess) => {
+        const spDc = String(sess?.spDc || '').trim();
+        const accessToken = String(sess?.accessToken || '').trim();
+        const expiresAt = Number(sess?.expiresAt || (Date.now() + 3300000));
+        if (!spDc && !accessToken) return;
+        NexoryStore.patch({
+          ...(spDc ? { spotifySpDc: spDc } : {}),
+          ...(accessToken ? { spotifyAccessToken: accessToken, spotifyTokenExpiresAt: expiresAt } : {}),
+        });
+        if ($('inp-sp-token') && spDc) $('inp-sp-token').value = spDc;
+        try {
+          const info = await NexoryApi.spotify.validate('');
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`Spotify подключён: ${info.username}`);
+        } catch (e) {
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`Сессия Spotify получена, но проверка не прошла: ${e.message || e}`);
+        }
+      });
+    }
+    if ($('btn-check-sp')) {
+      $('btn-check-sp').onclick = async () => {
+        const val = $('inp-sp-token')?.value?.trim() || '';
+        try {
+          toast('Проверяем подключение Spotify...');
+          const info = await NexoryApi.spotify.validate(val);
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`Spotify подключён: ${info.username}`);
+        } catch (e) {
+          toast(e.message || 'Не удалось подключить Spotify');
+        }
+      };
+    }
+    if ($('btn-sp-import-lib')) {
+      $('btn-sp-import-lib').onclick = async () => {
+        const btn = $('btn-sp-import-lib');
+        if (btn) btn.disabled = true;
+        try {
+          toast('Загружаем твои плейлисты и любимые Spotify...');
+          const { liked, playlists } = await NexoryApi.spotify.getMyLibrary();
+          const cur = NexoryStore.get();
+          const existingPls = Array.isArray(cur.playlists) ? [...cur.playlists] : [];
+          let addedPls = 0;
+          const upsertPl = (pl) => {
+            if (!pl?.tracks?.length) return;
+            const idx = existingPls.findIndex((x) => x.id === pl.id || (x.name === pl.name && x.tracks?.[0]?.source === 'spotify'));
+            if (idx >= 0) existingPls[idx] = { ...existingPls[idx], ...pl };
+            else { existingPls.unshift(pl); addedPls++; }
+          };
+          if (liked.length) {
+            upsertPl({
+              id: 'sp_liked_tracks',
+              name: 'Любимые Spotify',
+              cover: liked.find((t) => t.cover)?.cover || null,
+              tracks: liked,
+            });
+          }
+          for (const pl of playlists) upsertPl(pl);
+          NexoryStore.patch({ playlists: existingPls });
+          if (st.view === 'library') renderLibrary();
+          toast(`Импортировано из Spotify: ${playlists.length} плейлистов${liked.length ? ` и ${liked.length} любимых` : ''}`);
+        } catch (e) {
+          toast(e.message || 'Не удалось загрузить библиотеку Spotify');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      };
+    }
+    if ($('btn-disc-sp')) {
+      $('btn-disc-sp').onclick = () => {
+        if ($('inp-sp-token')) $('inp-sp-token').value = '';
+        NexoryStore.patch({
+          spotifySpDc: '',
+          spotifyAccessToken: '',
+          spotifyTokenExpiresAt: 0,
+          spotifyClientId: '',
+          spotifyClientSecret: '',
+          spotifyUser: '',
+          spotifyAvatar: '',
+          spotifyProduct: '',
+        });
+        syncSettingsControls();
+        syncSettingsIntuitiveState();
+        toast('Аккаунт Spotify отключён');
+      };
+    }
 
     // Deezer 1-click Dotify-style ARL login + manual ARL
     if ($('btn-dz-oauth-login')) {

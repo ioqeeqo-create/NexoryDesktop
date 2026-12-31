@@ -53,6 +53,14 @@ const NexoryStore = (() => {
     deezerArl: '',
     deezerUser: '',
     deezerAvatar: '',
+    spotifySpDc: '',
+    spotifyAccessToken: '',
+    spotifyTokenExpiresAt: 0,
+    spotifyClientId: '',
+    spotifyClientSecret: '',
+    spotifyUser: '',
+    spotifyAvatar: '',
+    spotifyProduct: '',
     subscribedArtists: [],
 
     // General
@@ -455,6 +463,8 @@ const NexoryApi = (() => {
   const SC_V2 = 'https://api-v2.soundcloud.com';
   const DZ_API = 'https://api.deezer.com';
   const DZ_WEB = 'https://www.deezer.com';
+  const SP_API = 'https://api.spotify.com/v1';
+  const SP_ACCOUNTS = 'https://accounts.spotify.com/api/token';
   const WEB_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   const req = (opts) => window.NexoryDesktop.httpRequest(opts);
 
@@ -1597,6 +1607,467 @@ const NexoryApi = (() => {
     },
   };
 
+  // ===== 5. SPOTIFY ADAPTER (1:1 DOTIFY LOGIN + WEB API + FULL AUDIO BRIDGE) =====
+  const spotify = {
+    _refreshInFlight: null,
+    _audioBridgeCache: new Map(),
+
+    isConfigured() {
+      const c = NexoryStore.get();
+      return Boolean(
+        String(c.spotifyAccessToken || '').trim()
+        || String(c.spotifySpDc || '').trim()
+        || (String(c.spotifyClientId || '').trim() && String(c.spotifyClientSecret || '').trim())
+      );
+    },
+
+    _pickImage(images, preferLarge = true) {
+      if (!Array.isArray(images) || !images.length) return null;
+      const sorted = [...images].filter((x) => x?.url).sort((a, b) => Number(b.width || 0) - Number(a.width || 0));
+      if (!sorted.length) return null;
+      if (preferLarge) return sorted[0].url;
+      return (sorted.find((x) => Number(x.width || 0) <= 360) || sorted[sorted.length - 1]).url;
+    },
+
+    _mapTrack(t, fallbackAlbum = '', fallbackCover = null) {
+      if (!t || !t.id) return null;
+      const cover = spotify._pickImage(t.album?.images, true) || fallbackCover || null;
+      const artists = Array.isArray(t.artists) ? t.artists : [];
+      return {
+        id: String(t.id),
+        source: 'spotify',
+        title: t.name || 'Без названия',
+        artist: artists.map((a) => a.name).filter(Boolean).join(', ') || '—',
+        artistId: artists[0]?.id ? String(artists[0].id) : '',
+        album: t.album?.name || fallbackAlbum || '',
+        albumId: t.album?.id ? String(t.album.id) : '',
+        cover,
+        durationMs: Number(t.duration_ms || 0),
+        explicit: Boolean(t.explicit),
+        isrc: t.external_ids?.isrc || '',
+        previewUrl: t.preview_url || '',
+        popularity: Number(t.popularity || 0),
+      };
+    },
+
+    async _fetchClientCredentialsToken(clientId, clientSecret) {
+      const basic = btoa(`${clientId}:${clientSecret}`);
+      const r = await req({
+        url: SP_ACCOUNTS,
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${basic}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': WEB_UA,
+        },
+        body: 'grant_type=client_credentials',
+        timeoutMs: 12000,
+      });
+      if (!r.ok || !r.json?.access_token) {
+        const msg = r.json?.error_description || r.json?.error || `HTTP ${r.status}`;
+        throw new Error(`Spotify Client ID / Secret недействительны (${msg})`);
+      }
+      const exp = Date.now() + Math.max(300, Number(r.json.expires_in || 3600) - 60) * 1000;
+      NexoryStore.patch({
+        spotifyAccessToken: r.json.access_token,
+        spotifyTokenExpiresAt: exp,
+      });
+      return r.json.access_token;
+    },
+
+    async ensureAccessToken(forceRefresh = false) {
+      const c = NexoryStore.get();
+      const now = Date.now();
+      const curTok = String(c.spotifyAccessToken || '').trim();
+      const curExp = Number(c.spotifyTokenExpiresAt || 0);
+      if (!forceRefresh && curTok && (curExp === 0 || curExp > now + 45000)) {
+        return curTok;
+      }
+      if (spotify._refreshInFlight) return spotify._refreshInFlight;
+
+      spotify._refreshInFlight = (async () => {
+        try {
+          const cid = String(c.spotifyClientId || '').trim();
+          const csec = String(c.spotifyClientSecret || '').trim();
+          if (cid && csec) {
+            return await spotify._fetchClientCredentialsToken(cid, csec);
+          }
+          if (String(c.spotifySpDc || '').trim() && typeof window.NexoryDesktop?.spotifyRefreshSession === 'function') {
+            const sess = await window.NexoryDesktop.spotifyRefreshSession();
+            if (sess?.accessToken) {
+              NexoryStore.patch({
+                spotifyAccessToken: sess.accessToken,
+                spotifyTokenExpiresAt: Number(sess.expiresAt || (Date.now() + 3300000)),
+                ...(sess.spDc ? { spotifySpDc: sess.spDc } : {}),
+              });
+              return sess.accessToken;
+            }
+          }
+          if (curTok && !forceRefresh) return curTok;
+          throw new Error('Подключи Spotify в Настройках → Интеграции (1 клик или Client ID:Secret)');
+        } finally {
+          spotify._refreshInFlight = null;
+        }
+      })();
+      return spotify._refreshInFlight;
+    },
+
+    async _apiGet(path, params = {}, allowRetry = true) {
+      const tok = await spotify.ensureAccessToken(false);
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(params || {})) {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      }
+      const sep = path.includes('?') ? '&' : '?';
+      const url = path.startsWith('http')
+        ? path
+        : `${SP_API}${path}${qs.toString() ? sep + qs.toString() : ''}`;
+      const r = await req({
+        url,
+        headers: {
+          Authorization: `Bearer ${tok}`,
+          Accept: 'application/json',
+          'User-Agent': WEB_UA,
+        },
+        timeoutMs: 14000,
+      });
+      if (r.status === 401 && allowRetry) {
+        await spotify.ensureAccessToken(true);
+        return spotify._apiGet(path, params, false);
+      }
+      if (r.status === 429) {
+        throw new Error('Spotify перегружен (429). Попробуй через пару секунд.');
+      }
+      if (!r.ok) {
+        const msg = r.json?.error?.message || r.error || `HTTP ${r.status}`;
+        throw new Error(`Spotify: ${msg}`);
+      }
+      return r.json;
+    },
+
+    async validate(rawInput = '') {
+      const raw = String(rawInput || '').trim();
+      const patch = {};
+
+      if (raw) {
+        // Mode 1: ClientID:ClientSecret (works from Russia WITHOUT VPN!)
+        const pairM = raw.match(/^([a-f0-9]{32})\s*[:\s/|]+\s*([a-f0-9]{32})$/i);
+        if (pairM) {
+          patch.spotifyClientId = pairM[1];
+          patch.spotifyClientSecret = pairM[2];
+          patch.spotifySpDc = '';
+          NexoryStore.patch(patch);
+          await spotify._fetchClientCredentialsToken(pairM[1], pairM[2]);
+        } else if (/^Bearer\s+/i.test(raw) || /^BQ[A-Za-z0-9_-]{40,}$/.test(raw)) {
+          const cleanTok = raw.replace(/^Bearer\s+/i, '').trim();
+          patch.spotifyAccessToken = cleanTok;
+          patch.spotifyTokenExpiresAt = Date.now() + 3300000;
+          NexoryStore.patch(patch);
+        } else {
+          // Mode 2: sp_dc cookie pasted manually
+          const dc = raw.replace(/^sp_dc=/i, '').split(';')[0].trim();
+          if (dc.length < 20) throw new Error('Вставь sp_dc cookie, Bearer-токен или пару ClientID:ClientSecret');
+          patch.spotifySpDc = dc;
+          NexoryStore.patch(patch);
+          await spotify.ensureAccessToken(true);
+        }
+      }
+
+      // Check user profile first (/v1/me works for user login tokens)
+      try {
+        const me = await spotify._apiGet('/me');
+        if (me?.id) {
+          const username = me.display_name || me.id || 'Spotify';
+          const avatar = spotify._pickImage(me.images, false) || '';
+          const product = me.product || 'free';
+          NexoryStore.patch({ spotifyUser: username, spotifyAvatar: avatar, spotifyProduct: product });
+          return { username, avatar, product, hasUserLibrary: true };
+        }
+      } catch {}
+
+      // Fallback check for Client Credentials token (catalog access without user profile)
+      const sr = await spotify._apiGet('/search', { q: 'a', type: 'track', limit: '1' });
+      if (sr?.tracks) {
+        const username = 'Spotify API';
+        NexoryStore.patch({ spotifyUser: username, spotifyAvatar: '', spotifyProduct: 'catalog' });
+        return { username, avatar: '', product: 'catalog', hasUserLibrary: false };
+      }
+      throw new Error('Сессия Spotify недействительна — войди через кнопку или проверь ключи');
+    },
+
+    async search(q) {
+      if (!spotify.isConfigured()) {
+        throw new Error('Подключи Spotify в Настройках → Интеграции (кнопка входа 1 клик или Client ID:Secret)');
+      }
+      const d = await spotify._apiGet('/search', {
+        q,
+        type: 'track,album,artist,playlist',
+        limit: '20',
+      });
+      const tracks = (d?.tracks?.items || []).map((t) => spotify._mapTrack(t)).filter(Boolean);
+      const albums = (d?.albums?.items || []).filter(Boolean).slice(0, 14).map((a) => ({
+        id: String(a.id),
+        source: 'spotify',
+        title: a.name || 'Альбом',
+        artist: (a.artists || []).map((x) => x.name).join(', ') || '—',
+        artistId: a.artists?.[0]?.id ? String(a.artists[0].id) : '',
+        year: a.release_date ? String(a.release_date).slice(0, 4) : '',
+        trackCount: Number(a.total_tracks || 0),
+        cover: spotify._pickImage(a.images, true),
+      }));
+      const artists = (d?.artists?.items || []).filter(Boolean).slice(0, 14).map((a) => ({
+        id: String(a.id),
+        source: 'spotify',
+        name: a.name || 'Исполнитель',
+        avatar: spotify._pickImage(a.images, true),
+        cover: spotify._pickImage(a.images, true),
+        followers: Number(a.followers?.total || 0),
+      }));
+      const playlists = (d?.playlists?.items || []).filter(Boolean).slice(0, 12).map((p) => ({
+        id: String(p.id),
+        source: 'spotify',
+        title: p.name || 'Плейлист',
+        artist: p.owner?.display_name || 'Spotify',
+        trackCount: Number(p.tracks?.total || 0),
+        cover: spotify._pickImage(p.images, true),
+      }));
+      return { tracks, albums, artists, playlists };
+    },
+
+    async getAlbumTracks(albumId) {
+      const al = await spotify._apiGet(`/albums/${encodeURIComponent(albumId)}`);
+      if (!al?.id) throw new Error('Альбом Spotify не найден');
+      const cov = spotify._pickImage(al.images, true);
+      const items = [...(al.tracks?.items || [])];
+      let next = al.tracks?.next || null;
+      for (let page = 0; page < 3 && next && items.length < 200; page++) {
+        const extra = await spotify._apiGet(next).catch(() => null);
+        if (!extra?.items?.length) break;
+        items.push(...extra.items);
+        next = extra.next || null;
+      }
+      const tracks = items.map((t) => spotify._mapTrack({ ...t, album: { id: al.id, name: al.name, images: al.images } }, al.name, cov)).filter(Boolean);
+      return {
+        title: al.name || 'Альбом Spotify',
+        cover: cov,
+        tracks,
+      };
+    },
+
+    async getPlaylistTracks(playlistId) {
+      const pl = await spotify._apiGet(`/playlists/${encodeURIComponent(playlistId)}`);
+      if (!pl?.id) throw new Error('Плейлист Spotify не найден');
+      const cov = spotify._pickImage(pl.images, true);
+      const rows = [...(pl.tracks?.items || [])];
+      let next = pl.tracks?.next || null;
+      for (let page = 0; page < 3 && next && rows.length < 300; page++) {
+        const extra = await spotify._apiGet(next).catch(() => null);
+        if (!extra?.items?.length) break;
+        rows.push(...extra.items);
+        next = extra.next || null;
+      }
+      const tracks = rows.map((row) => spotify._mapTrack(row?.track)).filter(Boolean);
+      return {
+        title: pl.name || 'Плейлист Spotify',
+        cover: cov || tracks.find((x) => x.cover)?.cover || null,
+        tracks,
+      };
+    },
+
+    async getArtistInfo(artistId) {
+      const id = encodeURIComponent(artistId);
+      const [infoR, topR, albR, relR] = await Promise.allSettled([
+        spotify._apiGet(`/artists/${id}`),
+        spotify._apiGet(`/artists/${id}/top-tracks`, { market: 'US' }),
+        spotify._apiGet(`/artists/${id}/albums`, { include_groups: 'album,single', limit: '30', market: 'US' }),
+        spotify._apiGet(`/artists/${id}/related-artists`),
+      ]);
+      const art = infoR.status === 'fulfilled' ? infoR.value : null;
+      if (!art?.id) throw new Error('Исполнитель Spotify не найден');
+      const popular = (topR.status === 'fulfilled' ? (topR.value?.tracks || []) : [])
+        .map((t) => spotify._mapTrack(t)).filter(Boolean);
+      const seenAlb = new Set();
+      const rawAlbums = [];
+      for (const a of (albR.status === 'fulfilled' ? (albR.value?.items || []) : [])) {
+        if (!a?.id) continue;
+        const dedupeKey = `${String(a.name || '').toLowerCase()}|${String(a.release_date || '').slice(0, 4)}`;
+        if (seenAlb.has(dedupeKey)) continue;
+        seenAlb.add(dedupeKey);
+        rawAlbums.push({
+          id: String(a.id),
+          source: 'spotify',
+          title: a.name || 'Альбом',
+          artist: art.name || '—',
+          year: a.release_date ? String(a.release_date).slice(0, 4) : '',
+          releaseDate: a.release_date || '',
+          type: a.album_type || 'album',
+          cover: spotify._pickImage(a.images, true),
+        });
+      }
+      rawAlbums.sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
+      const related = (relR.status === 'fulfilled' ? (relR.value?.artists || []) : []).slice(0, 14).map((ra) => ({
+        id: String(ra.id),
+        source: 'spotify',
+        name: ra.name || 'Исполнитель',
+        avatar: spotify._pickImage(ra.images, true),
+        cover: spotify._pickImage(ra.images, true),
+        followers: Number(ra.followers?.total || 0),
+      }));
+      return {
+        id: String(art.id),
+        source: 'spotify',
+        name: art.name || 'Исполнитель',
+        avatar: spotify._pickImage(art.images, true),
+        verified: Number(art.followers?.total || 0) >= 10000 || Number(art.popularity || 0) >= 45,
+        stats: { listeners: 0, followers: Number(art.followers?.total || 0) },
+        counts: { tracks: popular.length, albums: rawAlbums.length },
+        description: '',
+        genres: Array.isArray(art.genres) ? art.genres.slice(0, 5) : [],
+        popular,
+        newReleases: rawAlbums.length ? [rawAlbums[0]] : [],
+        albums: rawAlbums.slice(1).length ? rawAlbums.slice(1) : rawAlbums,
+        feats: [],
+        related,
+      };
+    },
+
+    async getMyLibrary() {
+      const [plR, lkR] = await Promise.allSettled([
+        spotify._apiGet('/me/playlists', { limit: '50' }),
+        spotify._apiGet('/me/tracks', { limit: '50' }),
+      ]);
+      const playlistsMeta = (plR.status === 'fulfilled' ? (plR.value?.items || []) : []).filter((p) => p?.id);
+      const liked = (lkR.status === 'fulfilled' ? (lkR.value?.items || []) : [])
+        .map((row) => spotify._mapTrack(row?.track)).filter(Boolean);
+      if (plR.status === 'rejected' && lkR.status === 'rejected') {
+        throw new Error('Для импорта личной медиатеки войди через кнопку «Войти через Spotify» (Client ID:Secret не даёт доступ к /me)');
+      }
+      const playlists = [];
+      for (const meta of playlistsMeta.slice(0, 20)) {
+        try {
+          const full = await spotify.getPlaylistTracks(meta.id);
+          if (full.tracks.length) {
+            playlists.push({
+              id: `sp_pl_${meta.id}`,
+              name: full.title || meta.name || 'Плейлист Spotify',
+              cover: full.cover || spotify._pickImage(meta.images, true),
+              tracks: full.tracks,
+            });
+          }
+        } catch {}
+      }
+      return { liked, playlists };
+    },
+
+    async resolveDirectUrl(track) {
+      const key = `spotify:${track.id}`;
+      const cached = spotify._audioBridgeCache.get(key);
+      if (cached && cached.exp > Date.now()) {
+        return resolveDirectUrl(cached.match);
+      }
+
+      const cfg = NexoryStore.get();
+      const mainArtist = String(track.artist || '').split(/,|&|feat\.|ft\./i)[0].trim();
+      const cleanTitle = cleanTrackSearchText(track.title || '');
+      const query = `${mainArtist && mainArtist !== '—' ? mainArtist : ''} ${cleanTitle}`.trim();
+      if (!query) {
+        if (track.previewUrl) return { url: track.previewUrl, headers: { 'User-Agent': WEB_UA }, isPreview: true };
+        throw new Error('Нет данных трека Spotify для воспроизведения');
+      }
+
+      const origLow = String(track.title || '').toLowerCase();
+      const badWords = ['clean', 'censored', 'instrumental', 'karaoke', 'cover', 'sped up', 'speed up', 'slowed', 'nightcore', 'remix', '8d', 'bass boost', 'type beat', 'live', 'acoustic', 'snippet', 'teaser', 'reverb'];
+      const activeBad = badWords.filter((w) => !origLow.includes(w));
+      const normStr = (s) => String(s || '').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, ' ').trim();
+      const wantTitle = normStr(cleanTitle);
+      const wantArtist = normStr(mainArtist);
+      const wantDur = Number(track.durationMs || 0);
+      const preferUncensored = Boolean(cfg.uncensoredFallback && track.explicit);
+
+      const score = (cand) => {
+        if (!cand || !cand.title) return -999;
+        if (cand.unavailable) return -999;
+        const ct = normStr(cand.title);
+        const ca = normStr(cand.artist);
+        const fullLow = `${cand.title} ${cand.artist}`.toLowerCase();
+        let sc = 0;
+        if (ct === wantTitle) sc += 62;
+        else if (ct.includes(wantTitle) || wantTitle.includes(ct)) sc += 42;
+        else {
+          const toks = wantTitle.split(' ').filter((w) => w.length >= 2);
+          const hits = toks.filter((w) => ct.includes(w)).length;
+          sc += toks.length ? (hits / toks.length) * 34 : 0;
+        }
+        if (wantArtist) {
+          if (ca.includes(wantArtist) || fullLow.includes(wantArtist)) sc += 32;
+          else {
+            const aToks = wantArtist.split(' ').filter((w) => w.length >= 2);
+            const ahits = aToks.filter((w) => fullLow.includes(w)).length;
+            sc += aToks.length ? (ahits / aToks.length) * 20 : 0;
+          }
+        }
+        const cdur = Number(cand.durationMs || 0);
+        if (wantDur > 20000 && cdur > 0) {
+          const diff = Math.abs(cdur - wantDur) / 1000;
+          if (diff <= 5) sc += 30;
+          else if (diff <= 14) sc += 18;
+          else if (diff <= 30) sc += 5;
+          else if (diff > 55) sc -= 35;
+        }
+        if (cdur > 0 && cdur < 45000 && wantDur > 60000) sc -= 50;
+        for (const bw of activeBad) {
+          if (fullLow.includes(bw)) sc -= 38;
+        }
+        if (cand.source === 'yandex') {
+          if (cand.censored && cfg.uncensoredFallback) sc -= 80;
+          else sc += preferUncensored ? -4 : 18;
+        } else if (cand.source === 'vk') {
+          sc += 16;
+        } else if (cand.source === 'soundcloud') {
+          sc += 14;
+        } else if (cand.source === 'deezer') {
+          sc -= 18;
+        }
+        return sc;
+      };
+
+      const jobs = [];
+      if (cfg.yandexToken) jobs.push(yandex.search(query).then((r) => r?.tracks || []));
+      jobs.push(soundcloud.search(query).then((r) => r?.tracks || []));
+      if (cfg.vkToken) jobs.push(vk.search(query).then((r) => r?.tracks || []));
+
+      const settled = await Promise.allSettled(jobs);
+      const ranked = [];
+      for (const s of settled) {
+        if (s.status === 'fulfilled' && Array.isArray(s.value)) {
+          for (const cand of s.value.slice(0, 10)) {
+            const sc = score(cand);
+            if (sc >= 42) ranked.push({ cand, sc });
+          }
+        }
+      }
+      ranked.sort((a, b) => b.sc - a.sc);
+
+      for (const item of ranked.slice(0, 4)) {
+        try {
+          const direct = await resolveDirectUrl(item.cand);
+          if (direct?.url) {
+            spotify._audioBridgeCache.set(key, { match: item.cand, exp: Date.now() + 20 * 60 * 1000 });
+            if (spotify._audioBridgeCache.size > 250) spotify._audioBridgeCache.clear();
+            return direct;
+          }
+        } catch {}
+      }
+
+      if (track.previewUrl) {
+        return { url: track.previewUrl, headers: { 'User-Agent': WEB_UA }, isPreview: true };
+      }
+      const dz = await deezer.search(query).catch(() => null);
+      if (dz?.tracks?.[0]) return deezer.resolveDirectUrl(dz.tracks[0]);
+      throw new Error('Не удалось найти доступный аудиопоток для этого трека Spotify');
+    },
+  };
+
   // ===== UNIFIED SEARCH & STREAM RESOLUTION (127.0.0.1 CORS-SAFE PROXY) =====
   async function search(q, source) {
     const c = NexoryStore.get();
@@ -1643,6 +2114,7 @@ const NexoryApi = (() => {
       if (source === 'all') {
         const jobs = [];
         if (c.yandexToken) jobs.push({ src: 'yandex', p: yandex.search(q) });
+        if (spotify.isConfigured()) jobs.push({ src: 'spotify', p: spotify.search(q) });
         jobs.push({ src: 'soundcloud', p: soundcloud.search(q) });
         jobs.push({ src: 'deezer', p: deezer.search(q) });
         if (c.vkToken) jobs.push({ src: 'vk', p: vk.search(q).then((r) => ({ ...r, playlists: [] })) });
@@ -1681,6 +2153,7 @@ const NexoryApi = (() => {
       if (source === 'vk') return { ...(await vk.search(q)), playlists: [] };
       if (source === 'soundcloud') return await soundcloud.search(q);
       if (source === 'deezer') return await deezer.search(q);
+      if (source === 'spotify') return await spotify.search(q);
     } catch (e) {
       if (c.apiMode === 'auto' && c.gatewayUrl) {
         const d = await postGateway('/search', { q, source, tokens: { yandexToken: c.yandexToken, vkToken: c.vkToken, soundcloudClientId: c.scClientId } });
@@ -1825,17 +2298,22 @@ const NexoryApi = (() => {
     if (track.source === 'vk') return vk.resolveDirectUrl(track);
     if (track.source === 'soundcloud') return soundcloud.resolveDirectUrl(track);
     if (track.source === 'deezer') return deezer.resolveDirectUrl(track);
+    if (track.source === 'spotify') return spotify.resolveDirectUrl(track);
     throw new Error('Неизвестный источник трека');
   }
 
-  // Unified rich Artist Page loader (Yandex / Deezer / SoundCloud / Local fallback — NEVER silently fails!)
+  // Unified rich Artist Page loader (Yandex / Spotify / Deezer / SoundCloud / Local fallback — NEVER silently fails!)
   async function getArtistInfo({ id = '', name = '', source = '' } = {}) {
     const cfg = NexoryStore.get();
-    const src = source || (cfg.yandexToken ? 'yandex' : 'deezer');
+    const src = source || (cfg.yandexToken ? 'yandex' : (spotify.isConfigured() ? 'spotify' : 'deezer'));
     const cleanId = String(id || '').trim();
     const isNumericId = /^\d+$/.test(cleanId);
+    const isSpotifyId = /^[a-zA-Z0-9]{22}$/.test(cleanId);
 
-    // 1. Direct by numeric ID when known (wrapped in try/catch so errors fall through cleanly!)
+    // 1. Direct by ID when known (wrapped in try/catch so errors fall through cleanly!)
+    if (src === 'spotify' && isSpotifyId && spotify.isConfigured()) {
+      try { return await spotify.getArtistInfo(cleanId); } catch {}
+    }
     if (isNumericId) {
       try {
         if (src === 'yandex') return await yandex.getArtistInfo(cleanId);
@@ -1844,18 +2322,22 @@ const NexoryApi = (() => {
       } catch {}
     }
 
-    // 2. Resolve by name across best available source (Yandex -> Deezer -> SoundCloud)
+    // 2. Resolve by name across best available source
     const cleanName = String(name || '').split(/,|feat\.|ft\.|&|·/i)[0].trim();
     if (cleanName) {
-      const tryOrder = src === 'deezer'
-        ? ['deezer', 'yandex', 'soundcloud']
-        : (src === 'soundcloud' ? ['soundcloud', 'deezer', 'yandex'] : ['yandex', 'deezer', 'soundcloud']);
+      const tryOrder = src === 'spotify'
+        ? ['spotify', 'yandex', 'deezer', 'soundcloud']
+        : (src === 'deezer'
+          ? ['deezer', 'spotify', 'yandex', 'soundcloud']
+          : (src === 'soundcloud' ? ['soundcloud', 'deezer', 'spotify', 'yandex'] : ['yandex', 'spotify', 'deezer', 'soundcloud']));
       for (const s of tryOrder) {
         if (s === 'yandex' && !cfg.yandexToken) continue;
+        if (s === 'spotify' && !spotify.isConfigured()) continue;
         try {
           const sr = await search(cleanName, s);
           const best = (sr?.artists || []).find((a) => String(a.name || '').toLowerCase() === cleanName.toLowerCase()) || sr?.artists?.[0];
           if (best?.id) {
+            if (s === 'spotify') return await spotify.getArtistInfo(best.id);
             if (s === 'yandex') return await yandex.getArtistInfo(best.id);
             if (s === 'deezer') return await deezer.getArtistInfo(best.id);
             if (s === 'soundcloud') return await soundcloud.getArtistInfo(best.id);
@@ -2352,11 +2834,26 @@ const NexoryApi = (() => {
       };
     }
 
-    // Spotify playlist / album link (open.spotify.com/embed __NEXT_DATA__)
+    // Spotify playlist / album link (direct Spotify Web API if connected — works even from Russia! Fallback to embed)
     const spM = cleanUrl.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(playlist|album)\/([a-zA-Z0-9]+)/i);
     if (spM) {
       const kind = spM[1].toLowerCase();
       const spId = spM[2];
+      if (spotify.isConfigured()) {
+        try {
+          const res = kind === 'album'
+            ? await spotify.getAlbumTracks(spId)
+            : await spotify.getPlaylistTracks(spId);
+          if (res?.tracks?.length) {
+            return {
+              id: `pl_${Date.now()}`,
+              name: res.title || (kind === 'album' ? 'Альбом Spotify' : 'Плейлист Spotify'),
+              cover: res.cover || res.tracks.find((t) => t.cover)?.cover || null,
+              tracks: res.tracks,
+            };
+          }
+        } catch {}
+      }
       const emb = await req({
         url: `https://open.spotify.com/embed/${kind}/${spId}`,
         headers: { 'User-Agent': WEB_UA, 'Accept-Language': 'en-US,en;q=0.9' },
@@ -2373,7 +2870,7 @@ const NexoryApi = (() => {
       }
       const list = ent?.trackList || [];
       if (!list.length) {
-        throw new Error('Spotify ограничил прямой доступ с РФ IP — включи прокси в Настройках → Прокси или вставь список треков во вкладке «Текстом»');
+        throw new Error('Подключи Spotify в Настройках → Интеграции (или включи прокси) чтобы импортировать плейлисты Spotify без ограничений');
       }
       const entries = list.map((it) => ({
         title: it.title || '',
@@ -2600,6 +3097,7 @@ const NexoryApi = (() => {
     vk,
     soundcloud,
     deezer,
+    spotify,
     search,
     searchByLyrics,
     findUncensoredAlternative,

@@ -51,6 +51,7 @@
         <button class="src-icon-btn" data-src="vk" title="VK Музыка"><img src="assets/images/source-vk.png" alt="VK" /></button>
         <button class="src-icon-btn" data-src="soundcloud" title="SoundCloud"><img src="assets/images/source-soundcloud.png" alt="SC" /></button>
         <button class="src-icon-btn" data-src="deezer" title="Deezer"><img src="assets/images/source-deezer.svg" alt="Deezer" /></button>
+        <button class="src-icon-btn" data-src="spotify" title="Spotify"><img src="assets/images/source-spotify.svg" alt="Spotify" /></button>
         <button class="src-icon-btn" data-src="local" title="Локальные файлы"><span class="ico ico-xs ico-download"></span></button>
       </div>
       <button class="icon-action hidden" id="btn-top-search-clear" title="Очистить">✕</button>
@@ -275,6 +276,7 @@
           <button class="pill-tab" data-src="vk">VK Музыка</button>
           <button class="pill-tab" data-src="soundcloud">SoundCloud</button>
           <button class="pill-tab" data-src="deezer">Deezer</button>
+          <button class="pill-tab" data-src="spotify">Spotify</button>
           <button class="pill-tab" data-src="local">Локальные</button>
         </div>
         <div class="search-type-pills" id="win-search-types">
@@ -289,7 +291,7 @@
         <div class="empty-state hidden" id="win-search-empty">
           <div class="lottie-duck" id="duck-search"></div>
           <div class="empty-title">Найди любимую музыку</div>
-          <div class="empty-sub">Яндекс Музыка, VK, SoundCloud, Deezer и твои локальные файлы</div>
+          <div class="empty-sub">Яндекс Музыка, Spotify, VK, SoundCloud, Deezer и твои локальные файлы</div>
         </div>
       </section>
 
@@ -327,6 +329,7 @@
             <button class="pill-tab" data-lsrc="vk">VK</button>
             <button class="pill-tab" data-lsrc="soundcloud">SC</button>
             <button class="pill-tab" data-lsrc="deezer">Deezer</button>
+            <button class="pill-tab" data-lsrc="spotify">Spotify</button>
           </div>
 
           <div class="lib-history-periods hidden" id="lib-history-periods">
@@ -666,7 +669,7 @@
             <img src="assets/images/nexory-icon.png" alt="" />
             <div>
               <div style="font-weight:700;font-size:13.5px">Nexory Desktop</div>
-              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.8.0</div>
+              <div style="font-size:11.5px;color:var(--text-tertiary)">Локальный режим · v1.9.0</div>
             </div>
           </div>
           <div class="settings-search-box">
@@ -1049,6 +1052,28 @@
           <div class="scard">
             <div class="scard-row">
               <div class="int-brand-row">
+                <div class="int-logo-box spotify"><img src="assets/images/source-spotify.svg" alt="Spotify" /></div>
+                <div><div class="scard-label">Spotify</div><div class="scard-desc">Поиск, карточки артистов, альбомы, импорт плейлистов и полное воспроизведение — вход как в Dotify</div></div>
+              </div>
+              <span class="status-pill" id="sp-status-pill">Не подключено</span>
+            </div>
+            <div class="field-row">
+              <button class="btn-spotify-login" id="btn-sp-oauth-login" type="button">
+                <img src="assets/images/source-spotify.svg" alt="" />
+                <span>Войти через Spotify</span>
+              </button>
+              <button class="btn-secondary hidden" id="btn-sp-import-lib" title="Импортировать твои плейлисты и любимые треки из аккаунта Spotify">Мои плейлисты</button>
+              <button class="btn-secondary btn-danger" id="btn-disc-sp">Отключить</button>
+            </div>
+            <div class="field-row">
+              <input class="text-input" id="inp-sp-token" type="password" placeholder="Или вставьте sp_dc / ClientID:ClientSecret (работает без VPN)" />
+              <button class="btn-secondary" id="btn-check-sp">Проверить</button>
+            </div>
+          </div>
+
+          <div class="scard">
+            <div class="scard-row">
+              <div class="int-brand-row">
                 <div class="int-logo-box deezer"><img src="assets/images/source-deezer.svg" alt="Deezer" /></div>
                 <div><div class="scard-label">Deezer</div><div class="scard-desc">Каталог треков, альбомов, карточек артистов и плейлистов — вход как в Dotify</div></div>
               </div>
@@ -1132,7 +1157,7 @@
             <div style="display:flex;align-items:center;gap:14px">
               <img src="assets/images/nexory-icon.png" style="width:52px;height:52px;border-radius:14px" alt="" />
               <div>
-                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.8.0</div>
+                <div style="font-size:18px;font-weight:700">Nexory Desktop v1.9.0</div>
                 <div style="font-size:12.5px;color:var(--text-tertiary)">Rust + Tauri v2 · Локальная SQLite БД · Автообновление</div>
               </div>
             </div>
