@@ -1052,6 +1052,98 @@ async fn yandex_oauth_login(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn vk_oauth_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    if let Some(existing) = app.get_webview_window("vk-auth") {
+        let _ = existing.close();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    let auth_url = "https://oauth.vk.com/authorize?client_id=2685278&scope=audio,offline&redirect_uri=https://oauth.vk.com/blank.html&display=page&response_type=token&v=5.131"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let saved_proxy = get_saved_proxy(&state.db);
+    let effective_proxy = match saved_proxy.as_deref() {
+        Some(p) => system::ensure_webview_proxy_url(p).await,
+        None => None,
+    };
+    let auth_dir = auth_webview_data_dir(effective_proxy.as_ref().map(|u| u.as_str()));
+
+    let init_js = r#"
+        (function() {
+            var done = false;
+            function injectHint() {
+                if (!document.body || document.getElementById('nx-vk-oauth-hint')) return;
+                var d = document.createElement('div');
+                d.id = 'nx-vk-oauth-hint';
+                d.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:999999;background:#0077FF;color:#fff;padding:10px 18px;border-radius:999px;font:600 12.5px/1.35 system-ui,-apple-system,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.48);pointer-events:none;max-width:92vw;text-align:center;';
+                d.textContent = 'Nexory: Войдите в VK и нажмите «Разрешить» — токен подхватится автоматически';
+                document.body.appendChild(d);
+            }
+            function check() {
+                if (done) return;
+                try {
+                    injectHint();
+                    var href = String(window.location.href || '');
+                    var m = href.match(/[?#&]access_token=([^&#]+)/);
+                    if (m && m[1] && m[1].length > 16) {
+                        done = true;
+                        window.location.replace('https://nexory.local/vk-oauth-done?access_token=' + encodeURIComponent(m[1]));
+                    }
+                } catch (e) {}
+            }
+            check();
+            setInterval(check, 300);
+        })();
+    "#;
+
+    let app_nav = app.clone();
+    let app_load = app.clone();
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        "vk-auth",
+        tauri::WebviewUrl::External(auth_url),
+    )
+    .title("Вход в VK Музыку")
+    .inner_size(500.0, 720.0)
+    .center()
+    .resizable(true)
+    .data_directory(auth_dir)
+    .additional_browser_args("--disable-quic")
+    .initialization_script(init_js)
+    .on_navigation(move |nav_url| {
+        if let Some(tok) = extract_yandex_token(nav_url) {
+            let _ = app_nav.emit_to("main", "vk-oauth-token", tok);
+            let app_close = app_nav.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                if let Some(w) = app_close.get_webview_window("vk-auth") {
+                    let _ = w.close();
+                }
+            });
+            return false;
+        }
+        true
+    })
+    .on_page_load(move |window, payload| {
+        if let Some(tok) = extract_yandex_token(payload.url()) {
+            let _ = app_load.emit_to("main", "vk-oauth-token", tok);
+            let _ = window.close();
+        }
+    });
+
+    if let Some(p_url) = effective_proxy {
+        builder = builder.proxy_url(p_url);
+    }
+
+    let win = builder.build().map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
 async fn deezer_oauth_login(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -2169,6 +2261,7 @@ fn main() {
             get_gpu_accel_state,
             relaunch_app,
             yandex_oauth_login,
+            vk_oauth_login,
             deezer_oauth_login,
             spotify_oauth_login,
             spotify_refresh_session,

@@ -3226,10 +3226,24 @@
     bindDeckEvents(deckB);
 
     // Window focus & resize tracking (authoritative Rust Win32 focus + DOM fallback)
+    const forceWebViewRepaint = () => {
+      // Prevents black-screen WebView2 compositor freeze after Alt+Tab from fullscreen games in Gaming Mode
+      requestAnimationFrame(() => {
+        const root = document.documentElement;
+        if (!root) return;
+        root.style.opacity = '0.9999';
+        void root.offsetHeight;
+        requestAnimationFrame(() => { root.style.opacity = ''; });
+      });
+    };
     const setWinFocus = (focused) => {
       st.winFocused = Boolean(focused);
-      if (st.winFocused) AudioFX.setDucking(undefined, false);
-      else if (AudioFX.getState().ducking) AudioFX.setDucking(undefined, true);
+      if (st.winFocused) {
+        AudioFX.setDucking(undefined, false);
+        if (getOptMode() === 'gaming') forceWebViewRepaint();
+      } else if (AudioFX.getState().ducking) {
+        AudioFX.setDucking(undefined, true);
+      }
       syncBackgroundIdleState();
     };
     window.addEventListener('focus', () => setWinFocus(true));
@@ -3237,6 +3251,7 @@
     NexoryDesktop.onWinFocus?.((focused) => setWinFocus(focused));
     document.addEventListener('visibilitychange', () => {
       syncBackgroundIdleState();
+      if (!document.hidden && getOptMode() === 'gaming') forceWebViewRepaint();
     });
     window.addEventListener('beforeunload', () => saveLastSession(true));
 
@@ -4593,6 +4608,34 @@
       renderHomeSections();
       syncSettingsControls(); toast('Яндекс Музыка отключена');
     };
+    if ($('btn-vk-oauth-login')) {
+      $('btn-vk-oauth-login').onclick = async () => {
+        try {
+          toast('Открываем окно входа VK...');
+          await NexoryDesktop.vkOAuthLogin();
+        } catch (e) {
+          toast(`Ошибка входа VK: ${e.message || e}`);
+        }
+      };
+    }
+    if (typeof NexoryDesktop.onVkOAuthToken === 'function') {
+      NexoryDesktop.onVkOAuthToken(async (tok) => {
+        const clean = String(tok || '').trim();
+        if (!clean) return;
+        if ($('inp-vk-token')) $('inp-vk-token').value = clean;
+        try {
+          const user = await NexoryApi.vk.validate(clean);
+          NexoryStore.patch({ vkToken: clean, vkUser: user });
+          syncSettingsControls();
+          syncSettingsIntuitiveState();
+          toast(`VK подключён: ${user}`);
+        } catch (e) {
+          NexoryStore.patch({ vkToken: clean });
+          syncSettingsControls();
+          toast(`Токен VK получен, но проверка не прошла: ${e.message || e}`);
+        }
+      });
+    }
     $('btn-check-vk').onclick = async () => {
       const tok = $('inp-vk-token').value.trim();
       try {

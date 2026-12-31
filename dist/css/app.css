@@ -2836,14 +2836,30 @@ html[data-opt-mode="gaming"] .wallpaper-layer {
   opacity: .18 !important;
 }
 html[data-opt-mode="gaming"] .player-dock,
-html[data-opt-mode="gaming"] .settings-overlay,
-html[data-opt-mode="gaming"] .modal-backdrop,
 html[data-opt-mode="gaming"] .top-search-bar {
   background: hsl(var(--card)) !important;
+}
+html[data-opt-mode="gaming"] .settings-overlay {
+  background: transparent !important;
+}
+html[data-opt-mode="gaming"] .settings-overlay:not(.open) {
+  display: none !important;
+}
+html[data-opt-mode="gaming"] .settings-sheet {
+  background: hsl(var(--background)) !important;
+}
+html[data-opt-mode="gaming"] .modal-backdrop {
+  background: rgba(0, 0, 0, .74) !important;
+}
+html[data-opt-mode="gaming"] .full-player:not(.open) {
+  display: none !important;
 }
 html[data-opt-mode="gaming"] .threed-viewport {
   transform: none !important;
   filter: none !important;
+  will-change: auto !important;
+  backface-visibility: visible !important;
+  -webkit-backface-visibility: visible !important;
 }
 
 /* Full-screen View Modes (both | cover | lyrics) */
@@ -3670,6 +3686,27 @@ html[data-opt-mode="gaming"] .threed-viewport {
 .btn-spotify-login:hover { filter: brightness(1.06); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(30, 215, 96, .42); }
 .btn-spotify-login:active { transform: translateY(0); }
 .btn-spotify-login img { width: 17px; height: 17px; filter: brightness(0); }
+
+/* ===== VK BRAND LOGIN BUTTON (#0077FF) ===== */
+.btn-vk-login {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0077ff 0%, #005ce6 100%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(0, 119, 255, .32);
+  transition: transform .14s ease, filter .15s ease, box-shadow .15s ease;
+}
+.btn-vk-login:hover { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0, 119, 255, .44); }
+.btn-vk-login:active { transform: translateY(0); }
+.btn-vk-login img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
 
 /* Clickable artist links in Dock / Main Player / Full Player */
 .artist-link-click { cursor: pointer; transition: color .14s ease, opacity .14s ease; }
